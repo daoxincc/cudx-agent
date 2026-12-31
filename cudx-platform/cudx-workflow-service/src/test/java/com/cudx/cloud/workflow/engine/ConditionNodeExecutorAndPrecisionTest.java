@@ -194,6 +194,26 @@ class ConditionNodeExecutorAndPrecisionTest {
         assertEquals("workflow.form.field_precision_exceeded", editedOverScale.getMessageCode());
     }
 
+    @Test
+    void conditionNode_shouldSafelySkipLegacyEmptyContainsAndEmptyExpression() {
+        // WF-34: 存量已发布的空 CONTAINS 条件不得命中非空文本或集合
+        NodeExecutionResult textContainsEmpty = runCondition(
+                Map.of("start", Map.of("note", "other")), "start.note", "CONTAINS", ""
+        );
+        assertEquals("branch_default", textContainsEmpty.branchHandle());
+
+        NodeExecutionResult listContainsEmpty = runCondition(
+                Map.of("start", Map.of("tags", List.of("other"))), "start.tags", "CONTAINS", ""
+        );
+        assertEquals("branch_default", listContainsEmpty.branchHandle());
+
+        // 存量空变量路径分支安全跳过，落入默认分支
+        NodeExecutionResult emptyExpr = runCondition(
+                Map.of("start", Map.of("amount", new BigDecimal("100"))), "   ", "GTE", "10"
+        );
+        assertEquals("branch_default", emptyExpr.branchHandle());
+    }
+
     private NodeExecutionResult runCondition(Map<String, Object> variables, String expr, String op, String val) {
         String branchId = "branch_" + op.toLowerCase();
         Map<String, Object> config = Map.of(

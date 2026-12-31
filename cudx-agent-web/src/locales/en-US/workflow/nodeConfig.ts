@@ -82,6 +82,7 @@ export default {
       LT: 'Less Than',
       LTE: 'Less or Equal',
       CONTAINS: 'Contains',
+      EMPTY: 'Empty',
       NOT_EMPTY: 'Not Empty'
     }
   },

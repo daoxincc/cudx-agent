@@ -82,6 +82,7 @@ export default {
       LT: '小于',
       LTE: '小于等于',
       CONTAINS: '包含',
+      EMPTY: '为空',
       NOT_EMPTY: '非空'
     }
   },

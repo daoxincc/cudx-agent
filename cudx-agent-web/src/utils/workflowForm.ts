@@ -807,19 +807,67 @@ export const RESERVED_FORM_FIELD_KEYS = new Set(['starterid', 'startername', 'ti
 const VALID_FORM_FIELD_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_-]*$/
 
 /**
- * 校验表单字段标识是否合法（拒绝系统保留变量名及含点号/非法字符的标识）。
+ * 校验表单字段标识是否合法（拒绝空标识、首尾空格、系统保留变量名、含点号/非法字符及全表单重名）。
  * 合法返回 null，否则返回中文校验错误原因。
  */
-export function validateFormFieldKey(rawField?: string | null): string | null {
-  const key = (rawField ?? '').trim()
-  if (!key) {
+export function validateFormFieldKey(
+  rawField?: string | null,
+  existingFields?: Iterable<string>
+): string | null {
+  const raw = rawField ?? ''
+  if (!raw.trim()) {
     return '字段标识不能为空'
   }
-  if (RESERVED_FORM_FIELD_KEYS.has(key.toLowerCase())) {
-    return `字段标识「${key}」为系统保留变量名（starterId / starterName / title），请更换其他标识`
+  if (raw !== raw.trim()) {
+    return '字段标识不能包含首尾空格'
   }
-  if (!VALID_FORM_FIELD_KEY_RE.test(key)) {
-    return `字段标识「${key}」格式不合法，仅支持字母、数字、下划线或短横线，且不能包含点号`
+  if (RESERVED_FORM_FIELD_KEYS.has(raw.toLowerCase())) {
+    return `字段标识「${raw}」为系统保留变量名（starterId / starterName / title），请更换其他标识`
+  }
+  if (!VALID_FORM_FIELD_KEY_RE.test(raw)) {
+    return `字段标识「${raw}」格式不合法，仅支持字母、数字、下划线或短横线，且不能包含空白或点号`
+  }
+  if (existingFields) {
+    for (const existing of existingFields) {
+      if (existing === raw) {
+        return `字段标识「${raw}」在当前表单中已存在，请更换唯一标识`
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 为复制出的表单字段生成全表单内唯一的字段标识，并将结果登记到 usedFields 集合中。
+ */
+export function generateUniqueFieldKey(baseField: string, usedFields: Set<string>): string {
+  const trimmed = (baseField || '').trim()
+  const base = trimmed || 'field'
+  let candidate = `${base}_copy`
+  let suffix = 2
+  while (usedFields.has(candidate)) {
+    candidate = `${base}_copy_${suffix}`
+    suffix += 1
+  }
+  usedFields.add(candidate)
+  return candidate
+}
+
+/**
+ * 发布前校验整张表单所有字段的原始标识合法性与全局唯一性。
+ * 全部合法返回 null，否则返回首个错误字段及错误提示。
+ */
+export function validateFormSchemaFields(
+  schema: FormSchemaV2
+): { field: FormFieldItem; message: string } | null {
+  const fields = flattenFormFields(schema)
+  const seen = new Set<string>()
+  for (const item of fields) {
+    const err = validateFormFieldKey(item.field, seen)
+    if (err) {
+      return { field: item, message: err }
+    }
+    seen.add(item.field)
   }
   return null
 }

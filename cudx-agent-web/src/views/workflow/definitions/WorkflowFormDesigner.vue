@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { Delete, View } from '@element-plus/icons-vue'
 import {
   createDefaultFormItem,
+  flattenFormFields,
+  generateUniqueFieldKey,
   nextFormUid,
   type FormItem,
   type FormSchemaV2,
@@ -163,6 +165,11 @@ function handleMove(containerId: string, index: number, delta: -1 | 1) {
 
 function cloneWithFreshIds(item: FormItem): FormItem {
   const copy = JSON.parse(JSON.stringify(item)) as FormItem
+  const usedFields = new Set(
+    flattenFormFields(props.schema)
+      .map((f) => f.field)
+      .filter((k): k is string => Boolean(k))
+  )
   const refresh = (node: FormItem) => {
     node.id = nextFormUid(node.widget.toLowerCase())
     if (node.widget === 'GRID') {
@@ -173,7 +180,7 @@ function cloneWithFreshIds(item: FormItem): FormItem {
     } else if (node.widget === 'SECTION') {
       for (const child of node.children) refresh(child)
     } else if (node.widget !== 'DIVIDER') {
-      node.field = `${node.field}_copy`
+      node.field = generateUniqueFieldKey(node.field, usedFields)
     }
   }
   refresh(copy)

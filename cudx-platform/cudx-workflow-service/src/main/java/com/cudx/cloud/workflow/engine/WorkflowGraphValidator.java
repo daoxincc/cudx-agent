@@ -13,6 +13,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -123,7 +124,8 @@ public final class WorkflowGraphValidator {
     }
 
     /**
-     * 校验条件分支节点的所有已配置分支均连接了下游节点，未配置分支时校验至少存在一条出边。
+     * 校验条件分支节点的所有已配置分支均连接了下游节点，且非默认分支满足运算符参数契约（变量路径非空，
+     * 除 {@code EMPTY}/{@code NOT_EMPTY} 外的二元运算符必须提供非空比较值）；未配置分支时校验至少存在一条出边。
      *
      * @param graph       流程图模型
      * @param node        条件节点定义
@@ -136,6 +138,7 @@ public final class WorkflowGraphValidator {
     ) {
         Object rawBranches = node.safeConfig().get("branches");
         if (rawBranches instanceof List<?> branches && !branches.isEmpty()) {
+            // 第一轮先校验所有分支均已连接下游，第二轮校验非默认分支的运算符参数契约
             for (Object item : branches) {
                 if (!(item instanceof Map<?, ?> branchMap)) {
                     continue;
@@ -159,11 +162,69 @@ public final class WorkflowGraphValidator {
                     );
                 }
             }
+            for (Object item : branches) {
+                if (!(item instanceof Map<?, ?> branchMap) || Boolean.TRUE.equals(branchMap.get("isDefault"))) {
+                    continue;
+                }
+                Object rawId = branchMap.get("id");
+                String branchId = rawId != null ? String.valueOf(rawId).trim() : "";
+                if (branchId.isBlank()) {
+                    continue;
+                }
+                Object rawLabel = branchMap.get("label");
+                String branchLabel = (rawLabel != null && !String.valueOf(rawLabel).isBlank())
+                        ? String.valueOf(rawLabel).trim()
+                        : branchId;
+                validateConditionBranchParameters(branchMap, nodeDisplay, branchLabel);
+            }
             return;
         }
         if (graph.findOutgoingEdges(node.id(), null).isEmpty()) {
             // 流程节点【{0}】缺少下游连线，请连接至后续节点或结束节点
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_DANGLING_NODE, nodeDisplay);
+        }
+    }
+
+    /**
+     * 校验非默认条件分支的变量路径与比较值参数：单参数运算符（{@code EMPTY}/{@code NOT_EMPTY}）
+     * 允许比较值为空，其余比较运算符均要求非空比较值，避免空阈值或空包含条件导致运行时误选分支。
+     *
+     * @param branchMap   单个分支配置映射
+     * @param nodeDisplay 节点展示名
+     * @param branchLabel 分支展示名
+     */
+    private static void validateConditionBranchParameters(
+            Map<?, ?> branchMap,
+            String nodeDisplay,
+            String branchLabel
+    ) {
+        Object rawExpr = branchMap.get("expression");
+        String expression = rawExpr != null ? String.valueOf(rawExpr).trim() : "";
+        if (expression.isEmpty()) {
+            // 条件分支节点【{0}】的分支【{1}】缺少变量路径，请配置后再发布
+            throw BusinessException.of(
+                    WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_EXPRESSION_REQUIRED,
+                    nodeDisplay,
+                    branchLabel
+            );
+        }
+        Object rawOp = branchMap.get("operator");
+        String operator = (rawOp != null && !String.valueOf(rawOp).trim().isEmpty())
+                ? String.valueOf(rawOp).trim().toUpperCase(Locale.ROOT)
+                : "EQ";
+        if ("EMPTY".equals(operator) || "NOT_EMPTY".equals(operator)) {
+            return;
+        }
+        Object rawValue = branchMap.get("value");
+        String value = rawValue != null ? String.valueOf(rawValue).trim() : "";
+        if (value.isEmpty()) {
+            // 条件分支节点【{0}】的分支【{1}】使用运算符【{2}】时必须配置比较值
+            throw BusinessException.of(
+                    WorkflowErrorCode.DEFINITION_GRAPH_CONDITION_BRANCH_VALUE_REQUIRED,
+                    nodeDisplay,
+                    branchLabel,
+                    operator
+            );
         }
     }
 

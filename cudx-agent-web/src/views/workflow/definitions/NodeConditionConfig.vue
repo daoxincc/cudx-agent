@@ -58,11 +58,18 @@ const { t } = useI18n()
           <el-option :label="t('workflow.nodeConfig.condition.operators.LTE')" value="LTE" />
           <!-- 包含 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.CONTAINS')" value="CONTAINS" />
+          <!-- 为空 -->
+          <el-option :label="t('workflow.nodeConfig.condition.operators.EMPTY')" value="EMPTY" />
           <!-- 非空 -->
           <el-option :label="t('workflow.nodeConfig.condition.operators.NOT_EMPTY')" value="NOT_EMPTY" />
         </el-select>
-        <!-- 期望值 -->
-        <el-input v-model="branch.value" size="small" :placeholder="t('workflow.nodeConfig.condition.valuePlaceholder')" />
+        <!-- 期望值（EMPTY / NOT_EMPTY 为单参数运算符，无需比较值） -->
+        <el-input
+          v-if="branch.operator !== 'EMPTY' && branch.operator !== 'NOT_EMPTY'"
+          v-model="branch.value"
+          size="small"
+          :placeholder="t('workflow.nodeConfig.condition.valuePlaceholder')"
+        />
       </div>
     </template>
     <!-- 未命中上述任何条件时自动走此默认分支 -->

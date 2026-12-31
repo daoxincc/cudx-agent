@@ -371,27 +371,138 @@ public class WorkflowFormService {
     }
 
     /**
-     * 发布前校验表单字段定义：拦截保留变量名、带点号或非法格式的字段标识，以及空静态选项列表。
+     * 发布前校验表单字段定义：直接遍历原始表单 JSON（在任何 trim 或空字段丢弃之前），
+     * 拦截空字段标识、首尾空白、保留变量名、带点号或非法格式、全表单重复字段标识以及空静态选项列表。
      *
      * @param formSchemaJson 待发布的表单 Schema JSON
      */
     public void validateFormSchemaForPublish(String formSchemaJson) {
-        List<FormFieldDef> fields = extractFieldDefs(formSchemaJson);
-        for (FormFieldDef def : fields) {
-            String fieldKey = def.field() != null ? def.field().trim() : "";
-            if (RESERVED_START_FIELD_KEYS.contains(fieldKey.toLowerCase(Locale.ROOT))) {
-                // 表单字段标识【{0}】为系统保留变量名，请更换其他标识
-                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_RESERVED, fieldKey);
-            }
-            if (!VALID_FIELD_KEY_PATTERN.matcher(fieldKey).matches()) {
-                // 表单字段标识【{0}】格式不合法，仅支持字母、数字、下划线或短横线，且不能包含点号
-                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_INVALID, fieldKey);
-            }
-            if (isStaticOptionWidget(def.widget()) && def.options().isEmpty()) {
-                // 表单字段【{0}】至少需要配置一个有效选项，请补充后再发布
-                throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_STATIC_OPTIONS_REQUIRED, def.label());
-            }
+        if (formSchemaJson == null || formSchemaJson.isBlank()) {
+            return;
         }
+        try {
+            JsonNode root = objectMapper.readTree(formSchemaJson);
+            Set<String> seenFieldKeys = new LinkedHashSet<>();
+            if (root.isObject() && root.has("items") && root.get("items").isArray()) {
+                validateRawV2ItemsForPublish(root.get("items"), seenFieldKeys);
+            } else if (root.isArray()) {
+                for (JsonNode item : root) {
+                    validateRawLegacyFieldForPublish(item, seenFieldKeys);
+                }
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("发布前解析表单 Schema JSON 失败，跳过字段级静态校验: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * 递归校验原始 V2 表单项树中的所有字段控件（穿透 GRID 与 SECTION，跳过 DIVIDER）。
+     *
+     * @param items         当前层级表单项数组节点
+     * @param seenFieldKeys 已出现字段标识集合（用于全表单唯一性查重）
+     */
+    private void validateRawV2ItemsForPublish(JsonNode items, Set<String> seenFieldKeys) {
+        for (JsonNode item : items) {
+            if (item == null || !item.isObject()) {
+                continue;
+            }
+            String widget = text(item, "widget", "").toUpperCase(Locale.ROOT);
+            if ("GRID".equals(widget)) {
+                JsonNode cols = item.get("cols");
+                if (cols != null && cols.isArray()) {
+                    for (JsonNode col : cols) {
+                        JsonNode colChildren = col != null ? col.get("children") : null;
+                        if (colChildren != null && colChildren.isArray()) {
+                            validateRawV2ItemsForPublish(colChildren, seenFieldKeys);
+                        }
+                    }
+                }
+                continue;
+            }
+            if ("SECTION".equals(widget)) {
+                JsonNode children = item.get("children");
+                if (children != null && children.isArray()) {
+                    validateRawV2ItemsForPublish(children, seenFieldKeys);
+                }
+                continue;
+            }
+            if ("DIVIDER".equals(widget)) {
+                continue;
+            }
+            String effectiveWidget = widget.isBlank() ? "INPUT" : widget;
+            validateRawFieldNode(item, effectiveWidget, seenFieldKeys);
+        }
+    }
+
+    /**
+     * 校验旧版扁平数组格式的单个表单字段定义。
+     *
+     * @param item          单个旧版字段 JSON 节点
+     * @param seenFieldKeys 已出现字段标识集合（用于全表单唯一性查重）
+     */
+    private void validateRawLegacyFieldForPublish(JsonNode item, Set<String> seenFieldKeys) {
+        if (item == null || !item.isObject()) {
+            return;
+        }
+        String legacyType = text(item, "type", "text").toLowerCase(Locale.ROOT);
+        String widget = switch (legacyType) {
+            case "number" -> "NUMBER";
+            case "textarea" -> "TEXTAREA";
+            case "select" -> "SELECT";
+            default -> "INPUT";
+        };
+        validateRawFieldNode(item, widget, seenFieldKeys);
+    }
+
+    /**
+     * 校验单个表单字段节点的原始标识（拒绝空标识、首尾空白、保留名、非法字符与重复标识）及静态选项配置。
+     *
+     * @param item          字段 JSON 节点
+     * @param widget        归一化后的控件类型
+     * @param seenFieldKeys 已出现字段标识集合
+     */
+    private void validateRawFieldNode(JsonNode item, String widget, Set<String> seenFieldKeys) {
+        String rawField = rawText(item, "field");
+        String label = text(item, "label", "");
+        String displayLabel = label.isBlank() ? (rawField.isBlank() ? widget : rawField) : label;
+        if (rawField.trim().isEmpty()) {
+            // 表单控件【{0}】缺少字段标识，请补充后再发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_REQUIRED, displayLabel);
+        }
+        if (!rawField.equals(rawField.trim()) || !VALID_FIELD_KEY_PATTERN.matcher(rawField).matches()) {
+            // 表单字段标识【{0}】格式不合法，仅支持字母、数字、下划线或短横线，且不能包含空白或点号
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_INVALID, rawField);
+        }
+        if (RESERVED_START_FIELD_KEYS.contains(rawField.toLowerCase(Locale.ROOT))) {
+            // 表单字段标识【{0}】为系统保留变量名，请更换其他标识
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_RESERVED, rawField);
+        }
+        if (!seenFieldKeys.add(rawField)) {
+            // 表单存在重复的字段标识【{0}】，请确保所有字段标识唯一后再发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_FIELD_KEY_DUPLICATE, rawField);
+        }
+        if (isStaticOptionWidget(widget) && extractStaticOptionValues(item.get("options")).isEmpty()) {
+            // 表单字段【{0}】至少需要配置一个有效选项，请补充后再发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_FORM_STATIC_OPTIONS_REQUIRED, displayLabel);
+        }
+    }
+
+    /**
+     * 读取 JSON 节点指定属性的原始文本（保留首尾空白），缺失或为 null 时返回空字符串。
+     *
+     * @param node 父级 JSON 节点
+     * @param key  目标属性名
+     * @return 原始文本值
+     */
+    private String rawText(JsonNode node, String key) {
+        JsonNode child = node.get(key);
+        if (child == null || child.isNull()) {
+            return "";
+        }
+        String str = child.asText();
+        return str != null ? str : "";
     }
 
     /**

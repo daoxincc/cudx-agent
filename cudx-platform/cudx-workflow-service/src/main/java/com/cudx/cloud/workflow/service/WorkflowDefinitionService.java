@@ -2,6 +2,7 @@ package com.cudx.cloud.workflow.service;
 
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.workflow.dto.PublishDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
@@ -77,7 +78,19 @@ public interface WorkflowDefinitionService {
      * @param id   流程定义 ID
      * @return 发布后的流程定义
      */
-    WfDefinitionEntity publish(UserContext user, UUID id);
+    default WfDefinitionEntity publish(UserContext user, UUID id) {
+        return publish(user, id, null);
+    }
+
+    /**
+     * 发布流程新版本（支持携带草稿修订戳进行乐观锁校验，防止发布他人并发保存的草稿）。
+     *
+     * @param user 当前用户上下文
+     * @param id   流程定义 ID
+     * @param req  发布请求（可为 null）
+     * @return 发布后的流程定义
+     */
+    WfDefinitionEntity publish(UserContext user, UUID id, PublishDefinitionRequest req);
 
     /**
      * 切换流程启停状态（PUBLISHED / DISABLED）。

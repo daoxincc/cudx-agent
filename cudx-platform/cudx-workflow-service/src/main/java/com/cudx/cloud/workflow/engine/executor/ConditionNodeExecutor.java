@@ -60,8 +60,12 @@ public class ConditionNodeExecutor implements NodeExecutor {
                 continue;
             }
             String expression = stringVal(branch.get("expression"));
-            String operator = stringVal(branch.get("operator")).toUpperCase();
+            String operator = stringVal(branch.get("operator")).toUpperCase(Locale.ROOT);
             String expected = stringVal(branch.get("value"));
+            if (expression.isBlank()) {
+                log.warn("条件分支节点[{}]的分支[{}]缺少变量路径，按不匹配跳过", context.node().id(), branchId);
+                continue;
+            }
             Object actual = expressionResolver.resolvePath(expression, context.variables());
             if (evaluate(actual, operator, expected)) {
                 Map<String, Object> output = new LinkedHashMap<>();
@@ -165,16 +169,18 @@ public class ConditionNodeExecutor implements NodeExecutor {
 
     /**
      * 评估包含关系：集合按成员精确匹配（避免 {@code ["AA"]} 误命中 {@code "A"}），文本保留子串匹配。
+     * 针对已发布的存量空比较值配置，统一按不匹配返回 {@code false}，防止空子串命中所有非空文本而截断后续分支。
      *
      * @param actual   实际变量值
      * @param expected 期望成员或子串
      * @return 满足包含关系返回 {@code true}
      */
     private boolean evaluateContains(Object actual, String expected) {
+        if (expected.isEmpty()) {
+            log.warn("条件分支 CONTAINS 运算符缺少比较值，已按不匹配跳过");
+            return false;
+        }
         if (actual instanceof Collection<?> col) {
-            if (expected.isEmpty()) {
-                return false;
-            }
             for (Object item : col) {
                 if (item != null && isEqual(item, expected)) {
                     return true;

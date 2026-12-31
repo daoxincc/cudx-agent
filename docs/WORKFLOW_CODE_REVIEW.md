@@ -1,5 +1,71 @@
 # Workflow 逻辑与代码审查
 
+## 第八轮复核（fb59537e）
+
+对比 `89a17fdf..fb59537e`。**WF-28 至 WF-32 的原场景均通过复测。** 本轮复现 4 项新问题，另发现 1 项需并发联调的风险。优先处理 WF-33 和 WF-34，避免错误草稿写入及流程条件误选。以下行号对应本轮提交。
+
+### 第七轮问题复核
+
+| 编号 | 复测结果 |
+| --- | --- |
+| WF-28 | [引擎变量读取](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphRoundTopologySupport.java#L419)保留十进制精度。实际执行条件节点时，`99.999999999999999 < 100` 和 `100.000000000000001 > 100` 均命中条件分支。 |
+| WF-29 | [条件执行器](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L97)对空数组的非空判断、空字符串小于 100、集合 `["AA"]` 包含成员 A 均返回不匹配。右侧比较值为空另见 WF-34。 |
+| WF-30 | [数值等价比较](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L155)将数字 10.0 与 10 判为相等，EQ 命中，NE 不命中。 |
+| WF-31 | [发布校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L378)拒绝保留名 title 和带点字段 cost.total。已有测试覆盖旧定义的 `form.title` 与 `start.cost.total`。其他标识问题见 WF-35、WF-36。 |
+| WF-32 | 配置两位小数时，后端对 12.3456 返回 `workflow.form.field_precision_exceeded`。[前端测试](../cudx-agent-web/src/utils/__tests__/workflowForm.spec.ts#L199)覆盖 0、2、6 位、未配置和未编辑存量值。 |
+
+### WF-33 · P1　设计器切换流程后能把 A 的草稿保存到 B
+
+**组件测试已捕获错误请求。** 打开 A 并完成加载，关闭后打开 B，暂缓 B 的详情响应。此时点击“保存草稿”，模拟接口收到目标 ID 为 B 的请求，画布里的开始节点仍为 `start-A`，表单字段仍为 `codeA`。没有实际保存或发布任何流程。
+
+[列表复用同一设计器](../cudx-agent-web/src/views/workflow/definitions/Index.vue#L192)。[打开时](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L116)先切换定义并显示抽屉，未清空旧数据或锁定操作，加载失败也只提示错误。[保存](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L529)将当前 ID 和残留的画布、表单一起发送。[保存并发布](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L583)同样先调用此方法。后端[按请求目标更新草稿](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowDefinitionServiceImpl.java#L273)，无法据此区分内容来自哪个编辑会话。
+
+**修复与验收**　切换定义时重置画布和表单，加载完成且定义匹配后才允许保存或发布。用请求序号隔离加载、保存、发布回调，并在保存返回后重新核对发布目标。覆盖 B 加载中、加载失败、A 响应晚到及保存期间切换定义，断言不会发出跨定义写请求。
+
+### WF-34 · P1　比较值为空的条件能发布，可能匹配所有非空文本
+
+[新增分支](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L435)默认是 GTE，比较值为空字符串。[发布校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/WorkflowGraphValidator.java#L132)检查分支连线，未检查运算符需要的参数。以开始节点、一个条件节点和两个结束节点构造已连通流程，实际运行基础校验、发布校验和条件执行器，以下配置均通过校验。
+
+| 条件 | 变量值 | 实际结果 |
+| --- | --- | --- |
+| 大于等于空字符串 | 100 | 进入默认分支 |
+| 包含空字符串 | 文本 other | 命中条件分支 |
+| 包含空字符串 | 集合 `["other"]` | 进入默认分支 |
+
+[文本包含判断](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L173)将空串视为匹配，[大小比较](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/ConditionNodeExecutor.java#L205)则直接返回不匹配。若“包含”位于前面，后续有效分支可能没有机会执行。
+
+**修复与验收**　前后端按运算符检查变量路径和比较值，拒绝缺少阈值的大小比较及空的包含条件。保留非空等单参数运算符。对已发布的旧定义明确无效条件的处理方式，验证不会无提示选中错误路径。
+
+### WF-35 · P2　连续复制同一控件会生成重复字段标识
+
+**设计器与后端分别复现。** 在同一个原始控件上连续触发两次复制，得到 `codeA`、`codeA_copy`、`codeA_copy`。将两个同名字段交给后端发布校验，校验通过。发起过滤结果只有一个同名键，两个控件不能各自保存独立值。
+
+[复制逻辑](../cudx-agent-web/src/views/workflow/definitions/WorkflowFormDesigner.vue#L164)为控件重新生成 ID，却固定给字段名追加一次 `_copy`。[后端校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L378)逐个校验格式，未检查整张表单的唯一性。
+
+**修复与验收**　复制时在全表单范围分配未使用的字段名。发布前对所有层级统一查重，覆盖重复复制、手工改名、跨分组及栅格复制。
+
+### WF-36 · P2　字段名带首尾空格会丢值，空字段名也能通过发布校验
+
+**真实控件与后端分别复现。** 使用字段标识 `" code "`，在真实表单输入 A。前端生成的待提交对象为 `{" code ":"A"}`。后端发布校验接受该定义，发起过滤却返回 `{}`。标识为 `""` 时也能通过校验，解析出的字段数量为 0。
+
+[前端字段校验](../cudx-agent-web/src/utils/workflowForm.ts#L811)只对去掉空格后的临时值做判断，[设计器输入](../cudx-agent-web/src/views/workflow/definitions/FormDesignerInspector.vue#L232)仍保存原字符串。后端[读取键名](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L874)时去掉首尾空格，随后按新键读取旧请求，且[跳过空标识](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/form/WorkflowFormService.java#L759)，导致发布检查无法发现空字段。
+
+**修复与验收**　发布校验应在丢弃字段之前检查原始标识。对空标识和首尾空白直接报错，或在保存前统一规范化并同步字段权限和表达式引用。测试发起、审批、条件取值使用的字段名完全一致。
+
+### WF-37 · 待并发联调　保存与发布之间可能切换到另一位编辑者的草稿
+
+**静态代码证据，未执行并发写库。** [设计器](../cudx-agent-web/src/views/workflow/definitions/DesignerDrawer.vue#L583)先保存再单独发起发布。[保存请求](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/dto/SaveGraphRequest.java#L9)只带图和表单，[发布接口](../cudx-agent-web/src/api/workflow.ts#L224)只带定义 ID。后端[发布时读取当前草稿并生成快照](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/service/impl/WorkflowDefinitionServiceImpl.java#L303)。若甲保存后、发布前乙保存同一定义，甲的发布请求可能将乙的内容发布并记在甲名下。
+
+**建议验证**　在隔离的测试库中按“甲保存、乙保存、甲发布”顺序核对发布快照、草稿和操作记录。可让发布请求绑定保存时返回的草稿修订号，并在事务内校验，或将保存并发布合并为原子操作。
+
+### 本轮验证记录
+
+- 后端执行 `mvn -B test -pl cudx-platform/cudx-workflow-service -am "-Dtest=com.cudx.cloud.workflow.**.*Test" "-Dsurefire.failIfNoSpecifiedTests=false"`，构建成功。170 项中 161 项通过，9 项 PostgreSQL 集成测试因 Docker 不可用跳过。
+- 前端执行 `pnpm --dir cudx-agent-web run test:unit workflow`，6 个文件共 27 项通过。生产构建、独立类型检查均通过。
+- 另外运行 3 项临时组件测试，WF-33、WF-35、WF-36 的保护断言均失败。使用 JShell 调用本次编译的图校验器、条件执行器、变量读取及表单服务复核。临时测试已清理，未运行完整浏览器到数据库的端到端流程。本轮只更新审查报告。
+
+---
+
 ## 第七轮复核（89a17fdf）
 
 对比 `3147eac6..89a17fdf`。**WF-22、WF-25、WF-26、WF-27 的原场景均通过。** 本轮新增 5 项问题，优先处理 WF-28 和 WF-29。两者都会影响条件分支选择，即使表单中的原始数据正确，流程仍可能走错路径。以下行号对应本轮提交。

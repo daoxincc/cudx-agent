@@ -17,6 +17,7 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
+import com.cudx.cloud.workflow.dto.PublishDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
@@ -34,7 +35,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -208,7 +211,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_CODE_EXISTS, flowCode);
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
         WfDefinitionEntity entity = new WfDefinitionEntity();
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(tenantId);
@@ -240,7 +243,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         String flowName = req.flowName().trim();
         String category = normalizeCategory(req.category());
         String description = req.description() != null ? req.description().trim() : "";
-        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
 
         String operatorId = resolveOperatorId(user);
         LambdaUpdateWrapper<WfDefinitionEntity> updateWrapper = new LambdaUpdateWrapper<WfDefinitionEntity>()
@@ -276,8 +279,13 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             // 流程画布数据不能为空
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_GRAPH_REQUIRED);
         }
+        if (req.expectedUpdatedAt() != null && !isSameRevision(existing.getUpdatedAt(), req.expectedUpdatedAt())) {
+            // 流程草稿已被其他成员更新，请刷新设计器核对最新内容后再保存或发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_DRAFT_CONFLICT);
+        }
         validateGraph(req.draftGraph());
-        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime previousUpdatedAt = existing.getUpdatedAt();
+        OffsetDateTime now = nextRevisionTimestamp(previousUpdatedAt);
         String operatorId = resolveOperatorId(user);
         // 严禁全实体 updateById 回写，防止并发保存草稿将发布态 status 与 current_version 覆写回旧值
         LambdaUpdateWrapper<WfDefinitionEntity> updateWrapper = new LambdaUpdateWrapper<WfDefinitionEntity>()
@@ -286,26 +294,39 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
                 .set(WfDefinitionEntity::getDraftGraph, req.draftGraph(), JSONB_TYPE_HANDLER_MAPPING)
                 .set(WfDefinitionEntity::getUpdatedBy, operatorId)
                 .set(WfDefinitionEntity::getUpdatedAt, now);
+        if (previousUpdatedAt != null) {
+            updateWrapper.eq(WfDefinitionEntity::getUpdatedAt, previousUpdatedAt);
+        }
         existing.setDraftGraph(req.draftGraph());
         if (req.draftForm() != null && !req.draftForm().isBlank()) {
             existing.setDraftForm(req.draftForm());
             updateWrapper.set(WfDefinitionEntity::getDraftForm, req.draftForm(), JSONB_TYPE_HANDLER_MAPPING);
         }
+        int updatedRows = definitionMapper.update(updateWrapper);
+        if (updatedRows == 0) {
+            // 流程草稿已被其他成员更新，请刷新设计器核对最新内容后再保存或发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_DRAFT_CONFLICT);
+        }
         existing.setUpdatedBy(operatorId);
         existing.setUpdatedAt(now);
-        definitionMapper.update(updateWrapper);
         return existing;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit("发布流程新版本")
-    public WfDefinitionEntity publish(UserContext user, UUID id) {
+    public WfDefinitionEntity publish(UserContext user, UUID id, PublishDefinitionRequest req) {
         WfDefinitionEntity existing = requireManageableDefinition(user, id);
+        OffsetDateTime expectedUpdatedAt = req != null ? req.expectedUpdatedAt() : null;
+        if (expectedUpdatedAt != null && !isSameRevision(existing.getUpdatedAt(), expectedUpdatedAt)) {
+            // 流程草稿已被其他成员更新，请刷新设计器核对最新内容后再保存或发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_DRAFT_CONFLICT);
+        }
         validateGraphForPublish(existing.getDraftGraph(), existing.getDraftForm());
 
         int nextVersion = (existing.getCurrentVersion() != null ? existing.getCurrentVersion() : 0) + 1;
-        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime previousUpdatedAt = existing.getUpdatedAt();
+        OffsetDateTime now = nextRevisionTimestamp(previousUpdatedAt);
 
         WfDefinitionVersionEntity snapshot = new WfDefinitionVersionEntity();
         snapshot.setId(UuidV7Util.nextId());
@@ -319,20 +340,59 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         versionMapper.insert(snapshot);
 
         String operatorId = resolveOperatorId(user);
+        LambdaUpdateWrapper<WfDefinitionEntity> updateWrapper = new LambdaUpdateWrapper<WfDefinitionEntity>()
+                .eq(WfDefinitionEntity::getId, existing.getId())
+                .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
+                .set(WfDefinitionEntity::getCurrentVersion, nextVersion)
+                .set(WfDefinitionEntity::getStatus, WorkflowDefinitionStatus.PUBLISHED.name())
+                .set(WfDefinitionEntity::getUpdatedBy, operatorId)
+                .set(WfDefinitionEntity::getUpdatedAt, now);
+        if (previousUpdatedAt != null) {
+            updateWrapper.eq(WfDefinitionEntity::getUpdatedAt, previousUpdatedAt);
+        }
+        int updatedRows = definitionMapper.update(updateWrapper);
+        if (updatedRows == 0) {
+            // 流程草稿已被其他成员更新，请刷新设计器核对最新内容后再保存或发布
+            throw BusinessException.of(WorkflowErrorCode.DEFINITION_DRAFT_CONFLICT);
+        }
         existing.setCurrentVersion(nextVersion);
         existing.setStatus(WorkflowDefinitionStatus.PUBLISHED.name());
         existing.setUpdatedBy(operatorId);
         existing.setUpdatedAt(now);
-        definitionMapper.update(
-                new LambdaUpdateWrapper<WfDefinitionEntity>()
-                        .eq(WfDefinitionEntity::getId, existing.getId())
-                        .eq(WfDefinitionEntity::getTenantId, existing.getTenantId())
-                        .set(WfDefinitionEntity::getCurrentVersion, nextVersion)
-                        .set(WfDefinitionEntity::getStatus, WorkflowDefinitionStatus.PUBLISHED.name())
-                        .set(WfDefinitionEntity::getUpdatedBy, operatorId)
-                        .set(WfDefinitionEntity::getUpdatedAt, now)
-        );
         return existing;
+    }
+
+    /**
+     * 生成与 PostgreSQL {@code TIMESTAMPTZ} 微秒精度对齐且严格单调递增的草稿修订时间戳，
+     * 避免同微秒内连续保存产生相同修订戳导致乐观锁漏检。
+     *
+     * @param previousUpdatedAt 上一次记录的更新时间（可为 null）
+     * @return 单调递增的微秒级时间戳
+     */
+    private OffsetDateTime nextRevisionTimestamp(OffsetDateTime previousUpdatedAt) {
+        OffsetDateTime now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        if (previousUpdatedAt != null) {
+            Instant prevInstant = previousUpdatedAt.toInstant().truncatedTo(ChronoUnit.MICROS);
+            if (!now.toInstant().isAfter(prevInstant)) {
+                return previousUpdatedAt.truncatedTo(ChronoUnit.MICROS).plus(1, ChronoUnit.MICROS);
+            }
+        }
+        return now;
+    }
+
+    /**
+     * 比较数据库草稿修订时间与调用方期望的修订时间是否一致（统一截断到微秒按 Instant 比较，消除时区偏移格式差异）。
+     *
+     * @param actual   数据库当前记录的更新时间
+     * @param expected 调用方携带的期望更新时间
+     * @return 一致返回 {@code true}
+     */
+    private boolean isSameRevision(OffsetDateTime actual, OffsetDateTime expected) {
+        if (actual == null || expected == null) {
+            return false;
+        }
+        return actual.toInstant().truncatedTo(ChronoUnit.MICROS)
+                .equals(expected.toInstant().truncatedTo(ChronoUnit.MICROS));
     }
 
     @Override
@@ -351,7 +411,7 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
             // 流程尚未发布过任何版本，请先点击发布
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_NOT_PUBLISHED);
         }
-        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
         String operatorId = resolveOperatorId(user);
         existing.setStatus(target);
         existing.setUpdatedBy(operatorId);

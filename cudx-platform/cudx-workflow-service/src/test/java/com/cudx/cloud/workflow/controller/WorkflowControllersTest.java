@@ -172,7 +172,7 @@ class WorkflowControllersTest {
         when(definitionService.create(any(), any())).thenReturn(new WfDefinitionEntity());
         when(definitionService.update(any(), eq(id), any())).thenReturn(new WfDefinitionEntity());
         when(definitionService.saveGraph(any(), eq(id), any())).thenReturn(new WfDefinitionEntity());
-        when(definitionService.publish(any(), eq(id))).thenReturn(new WfDefinitionEntity());
+        when(definitionService.publish(any(), eq(id), any())).thenReturn(new WfDefinitionEntity());
         when(definitionService.toggleStatus(any(), eq(id), eq("DISABLED"))).thenReturn(new WfDefinitionEntity());
 
         assertEquals(0L, controller.page(null, null, 1, 10).data().total());
@@ -181,7 +181,7 @@ class WorkflowControllersTest {
         assertNotNull(controller.create(new SaveDefinitionRequest("C", "N", "HR", "icon", "d", null)).data());
         assertNotNull(controller.update(id, new SaveDefinitionRequest("C", "N", "HR", "icon", "d", null)).data());
         assertNotNull(controller.saveGraph(id, new SaveGraphRequest("{}", "[]")).data());
-        assertNotNull(controller.publish(id).data());
+        assertNotNull(controller.publish(id, null).data());
         assertNotNull(controller.toggleStatus(id, Map.of("status", "DISABLED")).data());
         assertEquals(0, controller.delete(id).code());
         verify(definitionService).delete(any(), eq(id));

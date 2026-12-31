@@ -7,6 +7,7 @@ import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.workflow.dto.PublishDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
@@ -94,8 +95,11 @@ public class WorkflowDefinitionController {
     @Operation(summary = "发布流程新版本")
     @RequirePermission("wf:def:publish")
     @PostMapping("/{id}/publish")
-    public R<WfDefinitionEntity> publish(@PathVariable UUID id) {
-        return R.ok(definitionService.publish(requireUser(), id));
+    public R<WfDefinitionEntity> publish(
+            @PathVariable UUID id,
+            @RequestBody(required = false) PublishDefinitionRequest req
+    ) {
+        return R.ok(definitionService.publish(requireUser(), id, req));
     }
 
     @Operation(summary = "切换流程启停状态")

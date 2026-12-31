@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import {
+  flattenFormFields,
   isFieldWidget,
   nextFormUid,
   PATTERN_PRESETS,
@@ -74,9 +75,14 @@ const selectedField = computed<FormFieldItem | null>(() =>
   props.selectedItem && isFieldWidget(props.selectedItem) ? props.selectedItem : null
 )
 
-const selectedFieldKeyError = computed<string | null>(() =>
-  selectedField.value ? validateFormFieldKey(selectedField.value.field) : null
-)
+const selectedFieldKeyError = computed<string | null>(() => {
+  if (!selectedField.value) return null
+  const currentId = selectedField.value.id
+  const otherFields = flattenFormFields(props.schema)
+    .filter((f) => f.id !== currentId)
+    .map((f) => f.field)
+  return validateFormFieldKey(selectedField.value.field, otherFields)
+})
 
 const selectedGrid = computed<FormGridItem | null>(() =>
   props.selectedItem && props.selectedItem.widget === 'GRID' ? props.selectedItem : null

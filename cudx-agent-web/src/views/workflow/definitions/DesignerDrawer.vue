@@ -30,6 +30,7 @@ import {
   createEmptyFormSchema,
   flattenFormFields,
   parseFormSchema,
+  validateFormSchemaFields,
   type FormSchemaV2
 } from '@/utils/workflowForm'
 import CudxDrawer from '@/components/CudxDrawer.vue'
@@ -51,9 +52,12 @@ const nodeTypes = {
 }
 
 const visible = shallowRef(false)
+const loading = shallowRef(false)
 const saving = shallowRef(false)
 const publishing = shallowRef(false)
 const activeDef = ref<WorkflowDefinition | null>(null)
+const loadedDefId = shallowRef<string | null>(null)
+let sessionSeq = 0
 const designMode = shallowRef<'flow' | 'form'>('flow')
 const nodes = ref<WorkflowFlowNode[]>([])
 const edges = ref<Edge[]>([])
@@ -64,6 +68,10 @@ const rightTab = shallowRef<'node' | 'perm'>('node')
 const chatModels = ref<ModelDefinition[]>([])
 const promptTemplates = ref<PromptTemplateItem[]>([])
 const publishedAgentApps = ref<AgentAppItem[]>([])
+
+const canPersist = computed(
+  () => Boolean(activeDef.value && !loading.value && loadedDefId.value === activeDef.value.id)
+)
 
 /**
  * 当前选中节点的深度响应式副本。
@@ -113,12 +121,35 @@ const formUserFields = computed<FormUserFieldOption[]>(() =>
 const { screenToFlowPosition } = setupVueFlow({ id: 'wf-designer-flow' })
 const isDraggingOver = shallowRef(false)
 
-async function open(def: WorkflowDefinition) {
-  activeDef.value = def
-  designMode.value = 'flow'
+function resetCanvasState() {
+  loadedDefId.value = null
+  nodes.value = []
+  edges.value = []
+  formSchema.value = createEmptyFormSchema()
   selectedNodeId.value = null
   selectedEdgeId.value = null
+  selectedNode.value = null
+}
+
+watch(visible, (openNow) => {
+  if (!openNow) {
+    sessionSeq += 1
+    loading.value = false
+    saving.value = false
+    publishing.value = false
+    resetCanvasState()
+  }
+})
+
+async function open(def: WorkflowDefinition) {
+  const currentSeq = ++sessionSeq
+  loading.value = true
+  saving.value = false
+  publishing.value = false
+  activeDef.value = def
+  designMode.value = 'flow'
   rightTab.value = 'node'
+  resetCanvasState()
   visible.value = true
 
   try {
@@ -128,14 +159,23 @@ async function open(def: WorkflowDefinition) {
       withFallback(promptApi.listTemplates(), [] as PromptTemplateItem[], 'WorkflowDesigner.listTemplates'),
       withFallback(agentAppApi.listApps(), [] as AgentAppItem[], 'WorkflowDesigner.listApps')
     ])
+    if (currentSeq !== sessionSeq || !visible.value || activeDef.value?.id !== def.id) {
+      return
+    }
     activeDef.value = latest
     chatModels.value = models.filter((m) => m.enabled !== false && (!m.model_type || m.model_type === 'CHAT'))
     promptTemplates.value = prompts.filter((p) => Boolean(p.publishedVersionId))
     publishedAgentApps.value = apps.filter((a) => a.status === 'ACTIVE' && Boolean(a.publishedVersionId))
     loadGraphAndForm(latest.draftGraph, latest.draftForm)
+    loadedDefId.value = latest.id
   } catch (err: unknown) {
+    if (currentSeq !== sessionSeq) return
     // 加载流程画布失败
     showApiError(err, t('workflow.definitions.loadCanvasFailed'))
+  } finally {
+    if (currentSeq === sessionSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -526,53 +566,130 @@ function serializeGraph(): string {
   return JSON.stringify(payload)
 }
 
-async function handleSaveDraft(): Promise<boolean> {
-  if (!activeDef.value) return false
+async function saveDraftForSession(
+  expectedSeq: number,
+  targetDefId: string
+): Promise<WorkflowDefinition | null> {
+  if (
+    !activeDef.value ||
+    !canPersist.value ||
+    expectedSeq !== sessionSeq ||
+    activeDef.value.id !== targetDefId
+  ) {
+    // 当前流程画布尚未加载完成，请稍后再试
+    ElMessage.warning(t('workflow.definitions.designerNotReady'))
+    return null
+  }
+  const expectedUpdatedAt = activeDef.value.updatedAt ?? null
   saving.value = true
   try {
-    const updated = await workflowApi.saveGraph(activeDef.value.id, {
+    const updated = await workflowApi.saveGraph(targetDefId, {
       draftGraph: serializeGraph(),
-      draftForm: JSON.stringify(formSchema.value)
+      draftForm: JSON.stringify(formSchema.value),
+      expectedUpdatedAt
     })
+    if (expectedSeq !== sessionSeq || !visible.value || activeDef.value?.id !== targetDefId) {
+      return null
+    }
     activeDef.value = updated
+    loadedDefId.value = updated.id
     // 画布与表单草稿已保存
     ElMessage.success(t('workflow.definitions.draftSavedSuccess'))
     emit('saved')
-    return true
+    return updated
   } catch (err: unknown) {
-    // 保存草稿失败
-    showApiError(err, t('workflow.definitions.saveDraftFailed'))
-    return false
+    if (expectedSeq === sessionSeq) {
+      // 保存草稿失败
+      showApiError(err, t('workflow.definitions.saveDraftFailed'))
+    }
+    return null
   } finally {
-    saving.value = false
+    if (expectedSeq === sessionSeq) {
+      saving.value = false
+    }
   }
 }
 
+async function handleSaveDraft(): Promise<boolean> {
+  if (saving.value || publishing.value) return false
+  if (!activeDef.value || !canPersist.value) {
+    // 当前流程画布尚未加载完成，请稍后再试
+    ElMessage.warning(t('workflow.definitions.designerNotReady'))
+    return false
+  }
+  const saved = await saveDraftForSession(sessionSeq, activeDef.value.id)
+  return Boolean(saved)
+}
+
 async function handlePublish() {
-  if (!activeDef.value) return
+  if (saving.value || publishing.value) return
+  if (!activeDef.value || !canPersist.value) {
+    // 当前流程画布尚未加载完成，请稍后再试
+    ElMessage.warning(t('workflow.definitions.designerNotReady'))
+    return
+  }
   for (const n of nodes.value) {
-    if (n.data?.nodeType !== 'APPROVAL') continue
-    const strategy = n.data?.config?.rejectStrategy
+    const effectiveData =
+      selectedNode.value && selectedNode.value.id === n.id ? selectedNode.value.data : n.data
+    if (effectiveData?.nodeType === 'CONDITION') {
+      const branches = Array.isArray(effectiveData?.config?.branches)
+        ? (effectiveData.config.branches as WorkflowConditionBranch[])
+        : []
+      for (const branch of branches) {
+        if (branch.isDefault) continue
+        const branchLabel = (branch.label || '').trim() || branch.id
+        const expr = (branch.expression || '').trim()
+        if (!expr) {
+          ElMessage.warning(
+            // 条件分支节点「{node}」的分支「{branch}」缺少变量路径，请补充后再发布
+            t('workflow.definitions.conditionExprRequired', {
+              node: effectiveData.label || n.id,
+              branch: branchLabel
+            })
+          )
+          selectedNodeId.value = n.id
+          rightTab.value = 'node'
+          return
+        }
+        const op = ((branch.operator || 'EQ') as string).trim().toUpperCase()
+        if (op !== 'EMPTY' && op !== 'NOT_EMPTY' && !(branch.value ?? '').trim()) {
+          ElMessage.warning(
+            // 条件分支节点「{node}」的分支「{branch}」使用运算符「{operator}」时必须填写比较值
+            t('workflow.definitions.conditionValueRequired', {
+              node: effectiveData.label || n.id,
+              branch: branchLabel,
+              operator: op
+            })
+          )
+          selectedNodeId.value = n.id
+          rightTab.value = 'node'
+          return
+        }
+      }
+      continue
+    }
+    if (effectiveData?.nodeType !== 'APPROVAL') continue
+    const strategy = effectiveData?.config?.rejectStrategy
     const ancestors = getAncestorNodeIds(n.id)
     if (strategy === 'SPECIFIC') {
-      const tid = n.data.config.rejectTargetNodeId
+      const tid = effectiveData.config.rejectTargetNodeId
       if (!tid || !ancestors.has(tid)) {
         ElMessage.warning(
           // 审批节点「{name}」配置了“驳回到指定节点”，请选择有效的上游目标节点
-          t('workflow.definitions.rejectSpecificInvalid', { name: n.data.label || n.id })
+          t('workflow.definitions.rejectSpecificInvalid', { name: effectiveData.label || n.id })
         )
         selectedNodeId.value = n.id
         rightTab.value = 'node'
         return
       }
-    } else if (strategy === 'USER_SELECT' && Array.isArray(n.data?.config?.rejectSelectableNodeIds)) {
-      const invalid = (n.data.config.rejectSelectableNodeIds as string[]).filter(
+    } else if (strategy === 'USER_SELECT' && Array.isArray(effectiveData?.config?.rejectSelectableNodeIds)) {
+      const invalid = (effectiveData.config.rejectSelectableNodeIds as string[]).filter(
         (id) => !ancestors.has(id)
       )
       if (invalid.length > 0) {
         ElMessage.warning(
           // 审批节点「{name}」的允许驳回范围包含非上游节点，请重新确认
-          t('workflow.definitions.rejectSelectableInvalid', { name: n.data.label || n.id })
+          t('workflow.definitions.rejectSelectableInvalid', { name: effectiveData.label || n.id })
         )
         selectedNodeId.value = n.id
         rightTab.value = 'node'
@@ -580,20 +697,41 @@ async function handlePublish() {
       }
     }
   }
-  const ok = await handleSaveDraft()
-  if (!ok) return
+  const formFieldErr = validateFormSchemaFields(formSchema.value)
+  if (formFieldErr) {
+    ElMessage.warning(formFieldErr.message)
+    designMode.value = 'form'
+    return
+  }
+
+  const expectedSeq = sessionSeq
+  const targetDefId = activeDef.value.id
+  const savedDef = await saveDraftForSession(expectedSeq, targetDefId)
+  if (!savedDef || expectedSeq !== sessionSeq || !visible.value || activeDef.value?.id !== targetDefId) {
+    return
+  }
   publishing.value = true
   try {
-    const published = await workflowApi.publishDefinition(activeDef.value.id)
+    const published = await workflowApi.publishDefinition(targetDefId, {
+      expectedUpdatedAt: savedDef.updatedAt ?? null
+    })
+    if (expectedSeq !== sessionSeq || !visible.value || activeDef.value?.id !== targetDefId) {
+      return
+    }
     activeDef.value = published
+    loadedDefId.value = published.id
     // 已发布 v{version} 版本，现在可前往「发起流程」使用
     ElMessage.success(t('workflow.definitions.publishedAndReady', { version: published.currentVersion }))
     emit('saved')
   } catch (err: unknown) {
-    // 发布失败
-    showApiError(err, t('workflow.definitions.publishFailed'))
+    if (expectedSeq === sessionSeq) {
+      // 发布失败
+      showApiError(err, t('workflow.definitions.publishFailed'))
+    }
   } finally {
-    publishing.value = false
+    if (expectedSeq === sessionSeq) {
+      publishing.value = false
+    }
   }
 }
 
@@ -629,9 +767,9 @@ defineExpose({ open })
         </div>
         <div class="designer-header__actions">
           <!-- 保存草稿 -->
-          <el-button :icon="Check" :loading="saving" @click="handleSaveDraft">{{ t('workflow.definitions.saveDraft') }}</el-button>
+          <el-button :icon="Check" :loading="saving" :disabled="!canPersist || publishing" @click="handleSaveDraft">{{ t('workflow.definitions.saveDraft') }}</el-button>
           <AuthPermission perm="wf:def:publish">
-            <el-button type="primary" :icon="Upload" :loading="publishing" @click="handlePublish">
+            <el-button type="primary" :icon="Upload" :loading="publishing" :disabled="!canPersist || saving" @click="handlePublish">
               <!-- 保存并发布 -->
               {{ t('workflow.definitions.saveAndPublish') }}
             </el-button>

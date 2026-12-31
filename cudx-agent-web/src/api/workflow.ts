@@ -216,13 +216,19 @@ export const workflowApi = {
       method: 'PUT',
       body: JSON.stringify(body)
     }),
-  saveGraph: (id: string, body: { draftGraph: string; draftForm: string }) =>
+  saveGraph: (
+    id: string,
+    body: { draftGraph: string; draftForm: string; expectedUpdatedAt?: string | null }
+  ) =>
     request<WorkflowDefinition>(`/api/v1/workflow/definitions/${id}/graph`, {
       method: 'PUT',
       body: JSON.stringify(body)
     }),
-  publishDefinition: (id: string) =>
-    request<WorkflowDefinition>(`/api/v1/workflow/definitions/${id}/publish`, { method: 'POST' }),
+  publishDefinition: (id: string, body?: { expectedUpdatedAt?: string | null }) =>
+    request<WorkflowDefinition>(`/api/v1/workflow/definitions/${id}/publish`, {
+      method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {})
+    }),
   toggleDefinitionStatus: (id: string, status: 'PUBLISHED' | 'DISABLED') =>
     request<WorkflowDefinition>(`/api/v1/workflow/definitions/${id}/status`, {
       method: 'PUT',
