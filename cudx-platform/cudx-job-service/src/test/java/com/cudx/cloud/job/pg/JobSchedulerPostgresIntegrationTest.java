@@ -7,7 +7,9 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.constant.JobStatusConstants;
+import com.cudx.cloud.job.dto.JobInfoQuery;
 import com.cudx.cloud.job.dto.JobInfoSaveRequest;
+import com.cudx.cloud.job.dto.JobLogQuery;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.cudx.cloud.job.entity.JobLogEntity;
@@ -751,5 +753,44 @@ class JobSchedulerPostgresIntegrationTest {
         jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
                 .eq(JobInfoEntity::getId, id).set(JobInfoEntity::getOwnerUserId, null));
         assertEquals(id, UserContextHolder.runWith(sameName, () -> jobs.page(null)).records().getFirst().getId());
+    }
+
+    /** 相同时间戳跨页时，以主键倒序保证任务和日志不重复、不遗漏。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void stablePagesForTiedTimestamps() {
+        String org = UuidV7Util.nextId().toString();
+        UserContext user = new UserContext(UuidV7Util.nextId().toString(), "operator", TEST_TENANT,
+                Set.of(), Set.of(), true, org, "ORG", DataScopeType.ALL, Set.of(org));
+        List<UUID> jobIds = new ArrayList<>();
+        List<UUID> logIds = new ArrayList<>();
+        OffsetDateTime time = OffsetDateTime.now();
+        for (int i = 0; i < 12; i++) {
+            UUID id = insertJob("page" + i, 1, time.plusHours(1));
+            jobIds.add(id);
+            logIds.add(insertOldLog(id, TEST_TENANT, JobHandleStatus.SUCCESS));
+        }
+        jobInfoMapper.update(new LambdaUpdateWrapper<JobInfoEntity>()
+                .in(JobInfoEntity::getId, jobIds).set(JobInfoEntity::getCreatedAt, time));
+        logMapper.update(new LambdaUpdateWrapper<JobLogEntity>()
+                .in(JobLogEntity::getId, logIds).set(JobLogEntity::getTriggerTime, time));
+        JobInfoQuery infoQuery = new JobInfoQuery();
+        JobLogQuery logQuery = new JobLogQuery();
+        infoQuery.setSize(4);
+        logQuery.setSize(4);
+        List<UUID> actualJobs = new ArrayList<>();
+        List<UUID> actualLogs = new ArrayList<>();
+        for (int page = 1; page <= 3; page++) {
+            infoQuery.setPage(page);
+            logQuery.setPage(page);
+            UserContextHolder.runWith(user, () -> jobs.page(infoQuery)).records()
+                    .forEach(job -> actualJobs.add(job.getId()));
+            UserContextHolder.runWith(user, () -> logs.page(logQuery)).records()
+                    .forEach(entry -> actualLogs.add(entry.getId()));
+        }
+        assertEquals(jobIds.size(), Set.copyOf(actualJobs).size());
+        assertEquals(logIds.size(), Set.copyOf(actualLogs).size());
+        assertEquals(jobIds.stream().sorted(java.util.Comparator.reverseOrder()).toList(), actualJobs);
+        assertEquals(logIds.stream().sorted(java.util.Comparator.reverseOrder()).toList(), actualLogs);
     }
 }

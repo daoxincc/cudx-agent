@@ -114,7 +114,8 @@ public class JobInfoServiceImpl implements JobInfoService {
                         .like(JobInfoEntity::getJobName, q.getKeyword().trim())
                         .or().like(JobInfoEntity::getJobCode, q.getKeyword().trim())
                         .or().like(JobInfoEntity::getHandlerName, q.getKeyword().trim()))
-                .orderByDesc(JobInfoEntity::getCreatedAt);
+                .orderByDesc(JobInfoEntity::getCreatedAt)
+                .orderByDesc(JobInfoEntity::getId);
         applyJobDataScope(wrapper, user);
 
         Page<JobInfoEntity> page = jobInfoMapper.selectPage(new Page<>(current, size), wrapper);

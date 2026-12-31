@@ -90,7 +90,8 @@ public class JobLogServiceImpl implements JobLogService {
                         q.getJobCode() != null ? q.getJobCode().trim() : null)
                 .eq(StringUtils.hasText(q.getTriggerType()), JobLogEntity::getTriggerType, q.getTriggerType())
                 .eq(StringUtils.hasText(q.getHandleStatus()), JobLogEntity::getHandleStatus, q.getHandleStatus())
-                .orderByDesc(JobLogEntity::getTriggerTime);
+                .orderByDesc(JobLogEntity::getTriggerTime)
+                .orderByDesc(JobLogEntity::getId);
 
         Page<JobLogEntity> page = jobLogMapper.selectPage(new Page<>(current, size), wrapper);
         return PageResult.of(page.getRecords(), page.getTotal(), current, size);
