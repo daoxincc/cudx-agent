@@ -1,8 +1,12 @@
 package com.cudx.cloud.auth.security;
 
+import com.cudx.cloud.auth.enums.AuthErrorCode;
+import com.cudx.cloud.common.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2RefreshToken;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
@@ -10,7 +14,6 @@ import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.endpoint.OidcParameterNames;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationCode;
-import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.stereotype.Service;
 
@@ -24,11 +27,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 基于 Redis 的标准 {@link OAuth2AuthorizationService} 实现（内置有界本地内存降级兜底）。
+ * 基于 Redis 的标准 {@link RotatingAuthorizationService} 实现（内置有界本地内存降级兜底）。
  * <p>
  * 将授权码、Access Token、Refresh Token 与 OIDC ID Token 统一持久化至 Redis（自动 TTL 过期），
  * 并在保存/移除/撤销时实时同步 {@link OAuth2SessionService} 的 {@code jti} 活跃会话状态，供网关毫秒级校验；
@@ -36,7 +40,15 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Service
-public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationService {
+public class RedisOAuth2AuthorizationService implements RotatingAuthorizationService {
+
+    /** 仅当索引仍指向原授权时删除，避免并发续签重复成功。 */
+    private static final RedisScript<Long> CONSUME_REFRESH = RedisScript.of("""
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+            """, Long.class);
 
     private static final String KEY_AUTH_PREFIX = "cudx:oauth2:auth:";
     private static final String KEY_STATE_PREFIX = "cudx:oauth2:state:";
@@ -580,6 +592,29 @@ public class RedisOAuth2AuthorizationService implements OAuth2AuthorizationServi
         } catch (Exception ex) {
             log.warn("从 Redis 反序列化 OAuth2 授权记录失败: reason={}", ex.getMessage());
             return null;
+        }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean consumeRefreshToken(OAuth2Authorization existing, OAuth2Authorization renewed) {
+        // 降级保存的新授权无法跨实例读取，不能用它替换原会话。
+        if (localAuthById.containsKey(renewed.getId())) {
+            // 刷新令牌签发失败
+            throw BusinessException.of(AuthErrorCode.REFRESH_TOKEN_ISSUE_FAILED);
+        }
+        var refresh = existing.getRefreshToken();
+        if (refresh == null || !refresh.isActive()) {
+            return false;
+        }
+        String key = KEY_REFRESH_PREFIX + sha256(refresh.getToken().getTokenValue());
+        try {
+            Long consumed = redisTemplate.execute(CONSUME_REFRESH, List.of(key), existing.getId());
+            return Long.valueOf(1L).equals(consumed);
+        } catch (DataAccessException | IllegalStateException ex) {
+            log.warn("无法确认刷新令牌消费结果，拒绝续签，授权编号={}", existing.getId(), ex);
+            // 刷新令牌签发失败
+            throw BusinessException.of(AuthErrorCode.REFRESH_TOKEN_ISSUE_FAILED);
         }
     }
 }

@@ -11,6 +11,7 @@ import com.cudx.cloud.auth.security.CudxUserDetails;
 import com.cudx.cloud.auth.security.CudxUserDetailsService;
 import com.cudx.cloud.auth.security.OAuth2SessionService;
 import com.cudx.cloud.auth.security.PasswordGrantAuthenticationToken;
+import com.cudx.cloud.auth.security.RotatingAuthorizationService;
 import com.cudx.cloud.auth.service.AuthFacadeService;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.audit.AuditStatus;
@@ -35,7 +36,6 @@ import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.OAuth2RefreshToken;
 import org.springframework.security.oauth2.core.OAuth2Token;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
-import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
@@ -60,7 +60,7 @@ import java.util.UUID;
 /**
  * 面向前端工作台的 OAuth2 认证门面服务实现。
  * <p>
- * 复用标准 {@link RegisteredClientRepository}、{@link OAuth2TokenGenerator} 与 {@link OAuth2AuthorizationService}，
+ * 复用标准 {@link RegisteredClientRepository}、{@link OAuth2TokenGenerator} 与 {@link RotatingAuthorizationService}，
  * 确保通过门面接口签发的令牌与 {@code /oauth2/token} 端点完全同源、共享 RS256 JWKS 与 Redis 活跃会话体系。
  */
 @Slf4j
@@ -68,7 +68,7 @@ import java.util.UUID;
 public class AuthFacadeServiceImpl implements AuthFacadeService {
 
     private final RegisteredClientRepository clientRepository;
-    private final OAuth2AuthorizationService authorizationService;
+    private final RotatingAuthorizationService authorizationService;
     private final OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator;
     private final CudxUserDetailsService userDetailsService;
     private final PasswordEncoder passwordEncoder;
@@ -89,7 +89,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
      */
     private record OAuth2Core(
             RegisteredClientRepository clientRepository,
-            OAuth2AuthorizationService authorizationService,
+            RotatingAuthorizationService authorizationService,
             OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
             AuthorizationServerSettings serverSettings
     ) {
@@ -112,7 +112,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     @SuppressWarnings("java:S107")
     public AuthFacadeServiceImpl(
             RegisteredClientRepository clientRepository,
-            OAuth2AuthorizationService authorizationService,
+            RotatingAuthorizationService authorizationService,
             OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
             CudxUserDetailsService userDetailsService,
             PasswordEncoder passwordEncoder,
@@ -299,6 +299,19 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         // 先签发并保存新授权，成功后才移除旧授权，避免签发失败导致原会话提前失效
         OAuth2Authorization renewed = issueAuthorization(client, latestUser, AuthorizationGrantType.REFRESH_TOKEN);
         authorizationService.save(renewed);
+        boolean consumed = false;
+        try {
+            consumed = authorizationService.consumeRefreshToken(existing, renewed);
+            if (!consumed) {
+                // 刷新令牌无效或已过期，请重新登录
+                throw BusinessException.of(AuthErrorCode.REFRESH_TOKEN_INVALID);
+            }
+        } finally {
+            // 竞争失败或存储异常时仅撤回本次签发的授权和活跃会话。
+            if (!consumed) {
+                authorizationService.remove(renewed);
+            }
+        }
         try {
             authorizationService.remove(existing);
         } catch (Exception ex) {

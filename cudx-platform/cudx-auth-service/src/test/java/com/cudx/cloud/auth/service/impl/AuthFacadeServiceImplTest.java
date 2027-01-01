@@ -12,6 +12,7 @@ import com.cudx.cloud.auth.security.CudxUserDetails;
 import com.cudx.cloud.auth.security.CudxUserDetailsService;
 import com.cudx.cloud.auth.security.OAuth2SessionService;
 import com.cudx.cloud.auth.security.PasswordGrantAuthenticationToken;
+import com.cudx.cloud.auth.security.RotatingAuthorizationService;
 import com.cudx.cloud.auth.service.AuthFacadeService;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.security.DataScopeType;
@@ -38,7 +39,6 @@ import org.springframework.security.oauth2.core.OAuth2RefreshToken;
 import org.springframework.security.oauth2.core.OAuth2Token;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
-import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
@@ -75,7 +75,7 @@ class AuthFacadeServiceImplTest {
     private RegisteredClientRepository clientRepository;
 
     @Mock
-    private OAuth2AuthorizationService authorizationService;
+    private RotatingAuthorizationService authorizationService;
 
     @Mock
     private OAuth2TokenGenerator<OAuth2Token> tokenGenerator;
@@ -275,12 +275,14 @@ class AuthFacadeServiceImplTest {
         when(userDetailsService.loadUserByIdAndOrg(userId, orgId, false)).thenReturn(sampleUser(userId, orgId, true));
         stubTokenGeneration(userId, orgId);
 
+        when(authorizationService.consumeRefreshToken(org.mockito.Mockito.same(existing), any())).thenReturn(true);
         OAuth2TokenResponse renewed = service.refresh("valid-refresh");
 
         assertEquals("access-jwt-value", renewed.accessToken());
         assertEquals("refresh-token-value", renewed.refreshToken());
         var order = org.mockito.Mockito.inOrder(authorizationService);
         order.verify(authorizationService).save(any(OAuth2Authorization.class));
+        order.verify(authorizationService).consumeRefreshToken(org.mockito.Mockito.same(existing), any());
         order.verify(authorizationService).remove(existing);
     }
 
