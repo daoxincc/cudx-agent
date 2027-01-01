@@ -30,6 +30,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
@@ -53,6 +55,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -343,6 +346,28 @@ class SystemDictServiceImplTest {
             }
             first.destroy();
             second.destroy();
+        }
+    }
+
+    /** 字典失效失败后由生产调度配置触发重试，测试不直接调用补偿方法。 */
+    @Test
+    void schedulesFailedVersionRefresh() {
+        String key = "cudx:dict:ver:default:status";
+        var item = buildItem(UUID.randomUUID(), "status", "old");
+        when(dictItemMapper.selectById(item.getId())).thenReturn(item);
+        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        doThrow(new IllegalStateException("轮换失败")).doNothing()
+                .when(valueOps).set(eq(key), anyString(), eq(Duration.ofHours(24)));
+
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource(
+                    "test", Map.of("cudx.system.dict-cache-retry-ms", "50")));
+            context.scan("com.cudx.cloud.system.config");
+            context.registerBean(SystemDictServiceImpl.class, () -> service);
+            context.refresh();
+            service.deleteItem(item.getId());
+            verify(valueOps, timeout(3000).times(2)).set(eq(key), anyString(), eq(Duration.ofHours(24)));
         }
     }
 }
