@@ -77,6 +77,11 @@ public class PasswordGrantAuthenticationProvider implements AuthenticationProvid
             throw new OAuth2AuthenticationException(OAuth2ErrorCodes.UNAUTHORIZED_CLIENT);
         }
 
+        // 显式申请的范围必须全部属于客户端，空集合沿用客户端默认范围。
+        if (!registeredClient.getScopes().containsAll(grantAuth.getScopes())) {
+            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_SCOPE);
+        }
+
         UserDetails userDetails;
         try {
             userDetails = userDetailsService.loadUserByUsername(grantAuth.getUsername());

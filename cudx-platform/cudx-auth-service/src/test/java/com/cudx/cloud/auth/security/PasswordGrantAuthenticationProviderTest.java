@@ -33,6 +33,7 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -211,5 +213,16 @@ class PasswordGrantAuthenticationProviderTest {
         var error = assertThrows(OAuth2AuthenticationException.class, () -> provider.authenticate(request));
         assertEquals(OAuth2ErrorCodes.SERVER_ERROR, error.getError().getErrorCode());
         verify(authorizationService, never()).save(any());
+    }
+
+    /** 请求范围中只要包含未登记项，就不能继续验证用户或签发部分授权。 */
+    @Test
+    void rejectsUnregisteredScopesBeforeLoadingUser() {
+        for (var scopes : List.of(Set.of("unregistered"), Set.of("api", "unregistered"))) {
+            var request = new PasswordGrantAuthenticationToken(validClientAuth(), "alice", "Pass@2026", scopes);
+            var error = assertThrows(OAuth2AuthenticationException.class, () -> provider.authenticate(request));
+            assertEquals(OAuth2ErrorCodes.INVALID_SCOPE, error.getError().getErrorCode());
+        }
+        verifyNoInteractions(userDetailsService, passwordEncoder, authorizationService, tokenGenerator);
     }
 }
