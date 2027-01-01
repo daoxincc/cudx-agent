@@ -10,7 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -61,29 +60,32 @@ final class AgentAppVersionAssets {
     /**
      * 加载单个版本绑定的多对多资产集合。
      *
-     * @param versionId 应用版本主键
+     * @param version 应用版本
      * @return 该版本绑定的资产聚合快照
      */
-    VersionAssets loadVersionAssets(UUID versionId) {
-        if (versionId == null) {
+    VersionAssets loadVersionAssets(AgentAppVersionEntity version) {
+        if (version == null || version.getId() == null) {
             return VersionAssets.EMPTY;
         }
-        return loadVersionAssetsMap(List.of(versionId)).getOrDefault(versionId, VersionAssets.EMPTY);
+        return loadVersionAssetsMap(version.getTenantId(), Map.of(version.getId(), version))
+                .getOrDefault(version.getId(), VersionAssets.EMPTY);
     }
 
     /**
      * 批量加载多个版本绑定的多对多资产集合（避免 N+1 查询）。
      *
-     * @param versionIds 应用版本主键集合
+     * @param tenantId 目标租户
+     * @param versions 已验证归属的版本集合
      * @return 版本主键到资产聚合快照的映射
      */
-    Map<UUID, VersionAssets> loadVersionAssetsMap(Collection<UUID> versionIds) {
-        if (versionIds == null || versionIds.isEmpty()) {
+    Map<UUID, VersionAssets> loadVersionAssetsMap(String tenantId, Map<UUID, AgentAppVersionEntity> versions) {
+        if (versions.isEmpty()) {
             return Map.of();
         }
         List<AgentAppVersionAssetEntity> rows = versionAssetMapper.selectList(
                 new LambdaQueryWrapper<AgentAppVersionAssetEntity>()
-                        .in(AgentAppVersionAssetEntity::getVersionId, versionIds)
+                        .eq(AgentAppVersionAssetEntity::getTenantId, tenantId)
+                        .in(AgentAppVersionAssetEntity::getVersionId, versions.keySet())
                         .orderByAsc(AgentAppVersionAssetEntity::getSortOrder)
                         .orderByAsc(AgentAppVersionAssetEntity::getCreatedAt));
         if (rows == null || rows.isEmpty()) {
@@ -99,6 +101,10 @@ final class AgentAppVersionAssets {
                 continue;
             }
             UUID verId = row.getVersionId();
+            AgentAppVersionEntity owner = versions.get(verId);
+            if (owner == null || !Objects.equals(owner.getAppId(), row.getAppId())) {
+                continue;
+            }
             touchedVersions.add(verId);
             String type = row.getAssetType();
             String assetId = row.getAssetId().trim();
@@ -139,6 +145,8 @@ final class AgentAppVersionAssets {
      */
     void replaceVersionAssets(AgentAppVersionEntity version, VersionAssets assets) {
         versionAssetMapper.delete(new LambdaQueryWrapper<AgentAppVersionAssetEntity>()
+                .eq(AgentAppVersionAssetEntity::getTenantId, version.getTenantId())
+                .eq(AgentAppVersionAssetEntity::getAppId, version.getAppId())
                 .eq(AgentAppVersionAssetEntity::getVersionId, version.getId()));
         if (assets == null) {
             return;

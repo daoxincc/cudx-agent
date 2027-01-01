@@ -94,7 +94,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         List<AgentAppEntity> apps = appMapper.selectList(qw);
         List<Map<String, Object>> result = new ArrayList<>(apps.size());
         for (AgentAppEntity app : apps) {
-            result.add(toAppSummaryMap(app));
+            result.add(toAppSummaryMap(app, findOfficialVersion(app, app.getPublishedVersionId())));
         }
         return result;
     }
@@ -115,14 +115,14 @@ public class AgentAppServiceImpl implements AgentAppService {
             if (!canAccessApp(ctx, userRoles, app)) {
                 continue;
             }
-            AgentAppVersionEntity pub = versionMapper.selectById(app.getPublishedVersionId());
+            AgentAppVersionEntity pub = findOfficialVersion(app, app.getPublishedVersionId());
             if (pub == null) {
                 continue;
             }
             accessibleApps.add(app);
             pubVersions.put(pub.getId(), pub);
         }
-        Map<UUID, VersionAssets> assetsMap = versionAssets.loadVersionAssetsMap(pubVersions.keySet());
+        Map<UUID, VersionAssets> assetsMap = versionAssets.loadVersionAssetsMap(ctx.tenantId(), pubVersions);
         List<Map<String, Object>> visible = new ArrayList<>(accessibleApps.size());
         for (AgentAppEntity app : accessibleApps) {
             AgentAppVersionEntity pub = pubVersions.get(app.getPublishedVersionId());
@@ -130,7 +130,7 @@ public class AgentAppServiceImpl implements AgentAppService {
                 continue;
             }
             VersionAssets assets = assetsMap.getOrDefault(pub.getId(), VersionAssets.EMPTY);
-            Map<String, Object> item = toAppSummaryMap(app);
+            Map<String, Object> item = toAppSummaryMap(app, pub);
             versionConfig.appendWorkspaceConfig(item, pub, assets);
             visible.add(item);
         }
@@ -150,18 +150,19 @@ public class AgentAppServiceImpl implements AgentAppService {
                 .eq(AgentAppVersionEntity::getTenantId, ctx.tenantId())
                 .eq(AgentAppVersionEntity::getDraft, false)
                 .orderByDesc(AgentAppVersionEntity::getVersionNo));
-        List<UUID> allVersionIds = new ArrayList<>(publishedVersions.size() + 1);
-        allVersionIds.add(draft.getId());
+        Map<UUID, AgentAppVersionEntity> allVersions = new LinkedHashMap<>();
+        allVersions.put(draft.getId(), draft);
         for (AgentAppVersionEntity v : publishedVersions) {
-            allVersionIds.add(v.getId());
+            allVersions.put(v.getId(), v);
         }
-        Map<UUID, VersionAssets> assetsMap = versionAssets.loadVersionAssetsMap(allVersionIds);
+        Map<UUID, VersionAssets> assetsMap = versionAssets.loadVersionAssetsMap(ctx.tenantId(), allVersions);
         List<Map<String, Object>> versions = publishedVersions.stream()
                 .map(v -> versionConfig.toVersionMap(v, assetsMap.getOrDefault(v.getId(), VersionAssets.EMPTY)))
                 .toList();
         List<String> grantedRoles = listAssetGrantRoles(AssetType.AGENT.name(), appId.toString());
 
-        Map<String, Object> detail = toAppSummaryMap(app);
+        Map<String, Object> detail = toAppSummaryMap(app, publishedVersions.stream()
+                .filter(v -> v.getId().equals(app.getPublishedVersionId())).findFirst().orElse(null));
         detail.put("draft", versionConfig.toVersionMap(draft, assetsMap.getOrDefault(draft.getId(), VersionAssets.EMPTY)));
         detail.put("versions", versions);
         detail.put("grantedRoles", grantedRoles);
@@ -321,7 +322,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         snapshot.setSuggestedQuestions(draft.getSuggestedQuestions());
         snapshot.setPublishedAt(now);
         versionMapper.insert(snapshot);
-        versionAssets.replaceVersionAssets(snapshot, versionAssets.loadVersionAssets(draft.getId()));
+        versionAssets.replaceVersionAssets(snapshot, versionAssets.loadVersionAssets(draft));
 
         appMapper.update(new LambdaUpdateWrapper<AgentAppEntity>()
                 .eq(AgentAppEntity::getId, appId)
@@ -420,7 +421,7 @@ public class AgentAppServiceImpl implements AgentAppService {
                     .eq(AgentAppVersionEntity::getDraft, true));
         }
         if (version == null && app.getPublishedVersionId() != null) {
-            version = versionMapper.selectById(app.getPublishedVersionId());
+            version = findOfficialVersion(app, app.getPublishedVersionId());
         }
         if (version == null) {
             // 该 Agent 应用尚未发布可用版本
@@ -441,10 +442,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         }
         AgentAppEntity app = requireApp(appId, tenantId.trim());
         assertCallerCanAccessApp(app, false);
-        AgentAppVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<AgentAppVersionEntity>()
-                .eq(AgentAppVersionEntity::getId, versionId)
-                .eq(AgentAppVersionEntity::getAppId, appId)
-                .eq(AgentAppVersionEntity::getTenantId, tenantId.trim()));
+        AgentAppVersionEntity version = findOfficialVersion(app, versionId);
         if (version == null) {
             // 指定的 Agent 历史版本不存在或不属于该应用
             throw BusinessException.of(PlatformAdminErrorCode.AGENT_VERSION_NOT_FOUND);
@@ -479,7 +477,7 @@ public class AgentAppServiceImpl implements AgentAppService {
             // 该 Agent 应用尚未发布可用版本：{0}
             throw BusinessException.of(PlatformAdminErrorCode.AGENT_UNPUBLISHED_WITH_CODE, appCode);
         }
-        AgentAppVersionEntity pub = versionMapper.selectById(app.getPublishedVersionId());
+        AgentAppVersionEntity pub = findOfficialVersion(app, app.getPublishedVersionId());
         if (pub == null) {
             // Agent 应用已发布版本不存在：{0}
             throw BusinessException.of(PlatformAdminErrorCode.AGENT_PUBLISHED_VERSION_NOT_FOUND, appCode);
@@ -528,13 +526,13 @@ public class AgentAppServiceImpl implements AgentAppService {
         Map<UUID, AgentAppVersionEntity> pubMap = new LinkedHashMap<>();
         List<AgentAppEntity> validApps = new ArrayList<>();
         for (AgentAppEntity app : apps) {
-            AgentAppVersionEntity pub = versionMapper.selectById(app.getPublishedVersionId());
+            AgentAppVersionEntity pub = findOfficialVersion(app, app.getPublishedVersionId());
             if (pub != null) {
                 pubMap.put(pub.getId(), pub);
                 validApps.add(app);
             }
         }
-        Map<UUID, VersionAssets> assetsMap = versionAssets.loadVersionAssetsMap(pubMap.keySet());
+        Map<UUID, VersionAssets> assetsMap = versionAssets.loadVersionAssetsMap(tenantId.trim(), pubMap);
         List<AgentAppRuntimeConfig> out = new ArrayList<>(validApps.size());
         for (AgentAppEntity app : validApps) {
             AgentAppVersionEntity pub = pubMap.get(app.getPublishedVersionId());
@@ -573,7 +571,7 @@ public class AgentAppServiceImpl implements AgentAppService {
      * @return 运行期配置快照
      */
     private AgentAppRuntimeConfig toRuntimeConfig(AgentAppEntity app, AgentAppVersionEntity v) {
-        return versionConfig.toRuntimeConfig(app, v, versionAssets.loadVersionAssets(v.getId()));
+        return versionConfig.toRuntimeConfig(app, v, versionAssets.loadVersionAssets(v));
     }
 
     /**
@@ -651,11 +649,10 @@ public class AgentAppServiceImpl implements AgentAppService {
      * 将应用主实体映射为前端列表摘要。
      *
      * @param app Agent 应用主实体
+     * @param pub 所属正式版本，未发布时为空
      * @return 前端列表摘要 Map
      */
-    private Map<String, Object> toAppSummaryMap(AgentAppEntity app) {
-        AgentAppVersionEntity pub = app.getPublishedVersionId() != null
-                ? versionMapper.selectById(app.getPublishedVersionId()) : null;
+    private Map<String, Object> toAppSummaryMap(AgentAppEntity app, AgentAppVersionEntity pub) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", app.getId());
         item.put("appCode", app.getAppCode());
@@ -665,7 +662,7 @@ public class AgentAppServiceImpl implements AgentAppService {
         item.put("mode", app.getMode());
         item.put("visibility", app.getVisibility());
         item.put("status", app.getStatus());
-        item.put("publishedVersionId", app.getPublishedVersionId());
+        item.put("publishedVersionId", pub != null ? pub.getId() : null);
         item.put("publishedVersionNo", pub != null ? pub.getVersionNo() : null);
         item.put("publishedAt", pub != null ? pub.getPublishedAt() : null);
         item.put("createdBy", app.getCreatedBy());
@@ -750,5 +747,22 @@ public class AgentAppServiceImpl implements AgentAppService {
      */
     private String toJson(Object obj, String fallback) {
         return JsonSupport.toJson(objectMapper, obj, fallback);
+    }
+
+    /**
+     * 正式版本必须同时属于目标租户与应用，历史版本也不得指向草稿。
+     * @param app 已完成访问校验的应用
+     * @param versionId 版本主键
+     * @return 正式版本，引用失效时返回空
+     */
+    private AgentAppVersionEntity findOfficialVersion(AgentAppEntity app, UUID versionId) {
+        if (versionId == null) {
+            return null;
+        }
+        return versionMapper.selectOne(new LambdaQueryWrapper<AgentAppVersionEntity>()
+                .eq(AgentAppVersionEntity::getId, versionId)
+                .eq(AgentAppVersionEntity::getTenantId, app.getTenantId())
+                .eq(AgentAppVersionEntity::getAppId, app.getId())
+                .eq(AgentAppVersionEntity::getDraft, false));
     }
 }

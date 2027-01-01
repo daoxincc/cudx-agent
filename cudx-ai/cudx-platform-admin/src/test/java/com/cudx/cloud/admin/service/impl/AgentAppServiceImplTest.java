@@ -157,7 +157,7 @@ class AgentAppServiceImplTest {
         AgentAppVersionEntity draft = buildVersion(appId, 0, true);
 
         when(appMapper.selectList(any())).thenReturn(List.of(app));
-        when(versionMapper.selectById(pubId)).thenReturn(pub);
+        when(versionMapper.selectOne(any())).thenReturn(pub);
 
         List<Map<String, Object>> list = service.listApps("销售");
         assertEquals(1, list.size());
@@ -201,7 +201,7 @@ class AgentAppServiceImplTest {
         pub.setSystemPromptOverride("补充约束");
 
         when(appMapper.selectOne(any())).thenReturn(app);
-        when(versionMapper.selectById(pubId)).thenReturn(pub);
+        when(versionMapper.selectOne(any())).thenReturn(pub);
         when(promptService.getByVersionId(promptVerId, "t1")).thenReturn(new PromptRuntimeConfig(
                 UUID.randomUUID(), "p-qa", "问答模板", promptVerId, 1,
                 "基础提示词", "用户问：{{q}}", List.of("q"), Map.of("temperature", 0.2)));

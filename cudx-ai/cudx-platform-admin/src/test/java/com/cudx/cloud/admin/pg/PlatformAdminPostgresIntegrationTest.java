@@ -2,6 +2,7 @@ package com.cudx.cloud.admin.pg;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.admin.entity.AgentAppEntity;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.admin.entity.AgentAppVersionEntity;
 import com.cudx.cloud.admin.entity.AiTokenUsageLedgerEntity;
 import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -286,5 +289,77 @@ class PlatformAdminPostgresIntegrationTest extends PlatformAdminPostgresSupport 
         jdbcTemplate.update("DELETE FROM platform_admin.model_definition WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
         jdbcTemplate.update("DELETE FROM platform_admin.model_provider WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
         jdbcTemplate.update("DELETE FROM platform_admin.ai_token_usage_ledger WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+    }
+
+    /**
+     * 生成独立应用，模拟历史发布指针和版本归属异常。
+     * @param version 目标版本主键
+     * @return 应用主键
+     */
+    private UUID insertApp(UUID version) {
+        UUID id = UuidV7Util.nextId();
+        jdbcTemplate.update("""
+                INSERT INTO platform_admin.agent_app (id, tenant_id, app_code, name, published_version_id, status)
+                VALUES (?, ?, ?, '测试应用', ?, 'ACTIVE')
+                """, id, TENANT_A, id.toString(), version);
+        return id;
+    }
+
+    /**
+     * 失效发布指针不能加载草稿或其他应用、租户的版本。
+     * @param mismatch 错误关联类型
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"draft", "tenant", "app"})
+    void rejectsInvalidPublishedVersion(String mismatch) {
+        UUID version = UuidV7Util.nextId();
+        UUID app = insertApp(version);
+        jdbcTemplate.update("""
+                INSERT INTO platform_admin.agent_app_version (id, tenant_id, app_id, version_no, is_draft)
+                VALUES (?, ?, ?, 1, ?)
+                """, version, "tenant".equals(mismatch) ? TENANT_B : TENANT_A,
+                "app".equals(mismatch) ? UuidV7Util.nextId() : app, "draft".equals(mismatch));
+        assertEquals(PlatformAdminErrorCode.AGENT_VERSION_NOT_FOUND.messageCode(),
+                assertThrows(BusinessException.class,
+                        () -> agentAppService.resolveRuntimeConfigByVersion(app, version, TENANT_A)).getMessageCode());
+        assertEquals(PlatformAdminErrorCode.AGENT_UNPUBLISHED.messageCode(),
+                assertThrows(BusinessException.class,
+                        () -> agentAppService.resolveRuntimeConfig(app, TENANT_A, false)).getMessageCode());
+        assertEquals(PlatformAdminErrorCode.AGENT_PUBLISHED_VERSION_NOT_FOUND.messageCode(),
+                assertThrows(BusinessException.class,
+                        () -> agentAppService.resolveRuntimeConfigByCode(app.toString(), TENANT_A)).getMessageCode());
+        assertTrue(agentAppService.listPublishedRuntimeConfigs(TENANT_A).isEmpty());
+    }
+
+    /** 有效绑定按类型和排序读取，不混入错误租户或应用的工具。 */
+    @Test
+    void runtimeAssetsBelongToCurrentApplication() {
+        UUID version = UuidV7Util.nextId();
+        UUID app = insertApp(version);
+        UUID kb = UuidV7Util.nextId();
+        jdbcTemplate.update("""
+                INSERT INTO platform_admin.agent_app_version (id, tenant_id, app_id, version_no, is_draft)
+                VALUES (?, ?, ?, 1, FALSE)
+                """, version, TENANT_A, app);
+        jdbcTemplate.update("""
+                INSERT INTO platform_admin.agent_app_version_asset
+                    (tenant_id, app_id, version_id, asset_type, asset_id, sort_order)
+                VALUES (?, ?, ?, 'TOOL', 'foreign', 0), (?, ?, ?, 'TOOL', 'other', 0)
+                """, TENANT_B, app, version, TENANT_A, UuidV7Util.nextId(), version);
+        for (String binding : List.of("TOOL:b", "TOOL:a", "TOOL: ", "MCP:server", "KB:" + kb,
+                "KB:invalid", "SKILL:skill", "UNKNOWN:ignored")) {
+            String[] parts = binding.split(":", 2);
+            jdbcTemplate.update("""
+                    INSERT INTO platform_admin.agent_app_version_asset
+                        (tenant_id, app_id, version_id, asset_type, asset_id, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, TENANT_A, app, version, parts[0], parts[1], binding.equals("TOOL:b") ? 2 : 1);
+        }
+        var runtime = agentAppService.resolveRuntimeConfigByVersion(app, version, TENANT_A);
+        assertEquals(List.of("a", "b"), runtime.toolCodes());
+        assertEquals(List.of("server"), runtime.mcpServerIds());
+        assertEquals(List.of(kb), runtime.kbIds());
+        assertEquals(List.of("skill"), runtime.skillNames());
+        assertEquals(runtime, agentAppService.listPublishedRuntimeConfigs(TENANT_A).getFirst());
     }
 }

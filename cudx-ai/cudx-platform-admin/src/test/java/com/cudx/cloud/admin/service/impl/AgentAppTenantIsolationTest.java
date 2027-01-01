@@ -151,7 +151,7 @@ class AgentAppTenantIsolationTest {
                 () -> service.resolveRuntimeConfigByCode(disabledApp.getAppCode(), "tenant-a"));
         assertEquals(403, byCodeEx.getCode());
 
-        verify(versionMapper, never()).selectById(any());
+        verify(versionMapper, never()).selectOne(any());
     }
 
     @Test
@@ -172,7 +172,7 @@ class AgentAppTenantIsolationTest {
                 () -> service.resolveRuntimeConfigByCode("app-a", "tenant-a"));
         assertEquals(403, byCodeEx.getCode());
 
-        verify(versionMapper, never()).selectById(any());
+        verify(versionMapper, never()).selectOne(any());
     }
 
     @Test
@@ -193,7 +193,7 @@ class AgentAppTenantIsolationTest {
 
         // 创建人放行
         UserContextHolder.set(userContext("creator-1", "tenant-a", Set.of("USER"), Set.of(), false));
-        when(versionMapper.selectById(versionId)).thenReturn(published);
+        when(versionMapper.selectOne(any())).thenReturn(published);
         AgentAppRuntimeConfig config = service.resolveRuntimeConfig(appId, "tenant-a", false);
         assertNotNull(config);
         assertEquals(appId, config.appId());
@@ -223,7 +223,7 @@ class AgentAppTenantIsolationTest {
 
         // 命中授权角色的用户放行
         UserContextHolder.set(userContext("u-fin", "tenant-a", Set.of("FINANCE_ANALYST"), Set.of(), false));
-        when(versionMapper.selectById(versionId)).thenReturn(published);
+        when(versionMapper.selectOne(any())).thenReturn(published);
         AgentAppRuntimeConfig config = service.resolveRuntimeConfig(appId, "tenant-a", false);
         assertNotNull(config);
         assertEquals(appId, config.appId());
@@ -259,7 +259,7 @@ class AgentAppTenantIsolationTest {
                 Set.of("USER"), Set.of(), false,
                 orgA.toString(), "ORG_A", DataScopeType.ORG_AND_CHILD, Set.of(orgA.toString())
         ));
-        when(versionMapper.selectById(versionId)).thenReturn(published);
+        when(versionMapper.selectOne(any())).thenReturn(published);
         AgentAppRuntimeConfig config = service.resolveRuntimeConfig(appId, "tenant-a", false);
         assertNotNull(config);
         assertEquals(appId, config.appId());
