@@ -23,6 +23,7 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.data.redis.core.ReactiveValueOperations;
+import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -30,12 +31,17 @@ import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.ExchangeFunction;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.adapter.WebHttpHandlerBuilder;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -77,6 +83,8 @@ class GatewayAuthScopeResolverTest {
     private final AtomicReference<AuthScopeSnapshot> serverSnapshot = new AtomicReference<>();
     private final AtomicInteger serverCalls = new AtomicInteger();
 
+    private volatile HttpStatus scopeStatus = HttpStatus.OK;
+    private volatile R<AuthScopeSnapshot> scopeResult;
     private volatile Runnable beforeResponse;
     private GatewayAuthScopeResolver resolver;
     private ReactorLoadBalancerExchangeFilterFunction passthroughLb;
@@ -94,9 +102,9 @@ class GatewayAuthScopeResolverTest {
             if (beforeResponse != null) {
                 beforeResponse.run();
             }
-            byte[] body = objectMapper.writeValueAsString(R.ok(snap)).getBytes(StandardCharsets.UTF_8);
+            byte[] body = objectMapper.writeValueAsString(scopeResult != null ? scopeResult : R.ok(snap)).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
+            exchange.sendResponseHeaders(scopeStatus.value(), body.length);
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(body);
             }
@@ -424,5 +432,62 @@ class GatewayAuthScopeResolverTest {
         assertNotNull(recovered);
         assertEquals(List.of("menu:chat"), recovered.permissions());
         assertEquals(2, serverCalls.get());
+    }
+
+    /**
+     * 真实 HTTP 入口验证显式拒绝与依赖不可用分开处理，不能拿旧声明覆盖拒绝结果。
+     *
+     * @throws Exception 本机 HTTP 请求失败
+     */
+    @Test
+    void httpScopeDenialNeverForwardsEvenWithFallbackEnabled() throws Exception {
+        UUID user = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        var claims = buildClaims(user, org, DataScopeType.ALL.name(), List.of());
+        String tenantKey = AuthScopeCacheConstants.tenantVersionKey(claims.tenantId());
+        String userKey = AuthScopeCacheConstants.userVersionKey(claims.tenantId(), user.toString());
+        String snapshotKey = AuthScopeCacheConstants.snapshotKey(claims.tenantId(), user.toString(), org.toString());
+        when(valueOps.multiGet(List.of(tenantKey, userKey, snapshotKey)))
+                .thenReturn(Mono.just(Arrays.asList("1", "2", null)));
+        when(valueOps.multiGet(List.of(tenantKey, userKey))).thenReturn(Mono.just(List.of("1", "2")));
+        when(jwtVerifier.verify("test-session")).thenReturn(Mono.just(claims));
+        var active = new AuthScopeSnapshot("1:2", true, false, org.toString(), "FIN",
+                DataScopeType.SELF.name(), List.of(), "", List.of("VIEWER"), List.of("menu:chat"));
+        serverSnapshot.set(active);
+
+        var filter = new JwtAuthGlobalFilter(jwtVerifier, new GatewayAuthProperties());
+        filter.setAuthScopeResolver(resolver);
+        var forwarded = new AtomicInteger();
+        var handler = WebHttpHandlerBuilder.webHandler(exchange -> filter.filter(exchange, downstream -> {
+            forwarded.incrementAndGet();
+            downstream.getResponse().setStatusCode(HttpStatus.NO_CONTENT);
+            return downstream.getResponse().setComplete();
+        })).build();
+        var server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+                .handle(new ReactorHttpHandlerAdapter(handler)).bindNow(Duration.ofSeconds(10));
+        try (var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/v1/system/users"))
+                    .header(AuthHeaderConstants.AUTHORIZATION, "Bearer test-session")
+                    .timeout(Duration.ofSeconds(10)).GET().build();
+            assertEquals(204, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(1, forwarded.get());
+            // 业务失败即使携带旧快照也不可应用。
+            scopeResult = new R<>(HttpStatus.FORBIDDEN.value(), "denied", active);
+            for (var status : List.of(HttpStatus.OK, HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)) {
+                scopeStatus = status;
+                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                assertEquals(401, response.statusCode(), status.toString());
+                assertEquals(CommonErrorCode.UNAUTHORIZED.messageCode(),
+                        objectMapper.readTree(response.body()).required("messageCode").asString());
+                assertEquals(1, forwarded.get());
+            }
+            // 服务暂不可用时仍遵守当前测试显式启用的降级策略。
+            scopeStatus = HttpStatus.SERVICE_UNAVAILABLE;
+            assertEquals(204, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(2, forwarded.get());
+            assertEquals(5, serverCalls.get());
+        } finally {
+            server.disposeNow(Duration.ofSeconds(5));
+        }
     }
 }

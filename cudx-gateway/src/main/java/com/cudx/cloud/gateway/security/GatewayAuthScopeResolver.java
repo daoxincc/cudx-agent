@@ -38,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class GatewayAuthScopeResolver {
 
+    private static final int SUCCESS_CODE = R.ok().code();
     private static final long MIN_TIMEOUT_MS = 100L;
     private static final long MAX_TIMEOUT_MS = 10_000L;
 
@@ -229,10 +230,19 @@ public class GatewayAuthScopeResolver {
 
         Mono<Optional<AuthScopeSnapshot>> created = webClient.get()
                 .uri(targetUri)
-                .retrieve()
-                .bodyToMono(SNAPSHOT_RESPONSE_TYPE)
+                .exchangeToMono(response -> {
+                    // 仅服务端不可用和传输故障进入降级策略，显式拒绝不能回退到旧声明。
+                    if (response.statusCode().is5xxServerError()) {
+                        return response.<R<AuthScopeSnapshot>>createError();
+                    }
+                    if (!response.statusCode().is2xxSuccessful()) {
+                        return Mono.empty();
+                    }
+                    return response.bodyToMono(SNAPSHOT_RESPONSE_TYPE);
+                })
                 .timeout(refreshTimeout)
-                .map(resp -> Optional.ofNullable(resp != null ? resp.data() : null))
+                .filter(resp -> resp.code() == SUCCESS_CODE)
+                .map(resp -> Optional.ofNullable(resp.data()))
                 .onErrorResume(ex -> {
                     log.warn("从 {} 刷新动态权限快照失败：{}", targetUri, ex.getMessage());
                     return Mono.just(Optional.empty());
