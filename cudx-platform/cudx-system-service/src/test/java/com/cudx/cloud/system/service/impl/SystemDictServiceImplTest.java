@@ -136,7 +136,7 @@ class SystemDictServiceImplTest {
         assertThrows(BusinessException.class, () -> service.createType(saveReq));
 
         // 编辑改码级联更新子项；内置字典禁止改码与删除
-        when(dictTypeMapper.selectById(t1.getId())).thenReturn(t1);
+        when(dictTypeMapper.selectOne(any())).thenReturn(t1);
         when(dictTypeMapper.selectCount(any())).thenReturn(0L);
         when(dictItemMapper.selectCount(any())).thenReturn(2L);
         DictTypeSaveRequest renameReq = new DictTypeSaveRequest();
@@ -147,7 +147,7 @@ class SystemDictServiceImplTest {
         verify(dictItemMapper).update(any(SysDictItemEntity.class), any());
 
         SysDictTypeEntity builtIn = buildType(UUID.randomUUID(), "sys_gender", true);
-        when(dictTypeMapper.selectById(builtIn.getId())).thenReturn(builtIn);
+        when(dictTypeMapper.selectOne(any())).thenReturn(builtIn, builtIn, t1);
         assertThrows(BusinessException.class, () -> service.updateType(builtIn.getId(), renameReq));
         assertThrows(BusinessException.class, () -> service.deleteTypeCascade(builtIn.getId()));
 

@@ -5,26 +5,41 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.system.controller.SystemDictController;
+import com.cudx.cloud.system.dto.DictItemSaveRequest;
+import com.cudx.cloud.system.dto.DictTypeSaveRequest;
+import com.cudx.cloud.system.entity.SysDictItemEntity;
 import com.cudx.cloud.system.service.SystemDictService;
 import com.cudx.cloud.system.service.impl.SystemDictServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Answers;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.awaitility.Awaitility.await;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,6 +62,12 @@ class SystemDictPostgresTest {
     private SystemDictService service;
     @Autowired
     private ObjectMapper mapper;
+    @Autowired
+    private TransactionTemplate transactions;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
+    private StringRedisTemplate cache;
     private MockMvc mvc;
     private final String tenant = UuidV7Util.nextId().toString();
 
@@ -141,5 +162,89 @@ class SystemDictPostgresTest {
         assertEquals(true, items.getLast().getDefaultItem());
         assertEquals(creator, items.getFirst().getCreatedBy());
         assertEquals(editor, items.getFirst().getUpdatedBy());
+    }
+
+    /**
+     * 两个独立事务写入同一字典，首个事务未提交时第二个事务开始设置默认项。
+     *
+     * @throws Exception 并发请求失败
+     */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void concurrentDefaultItemsLeaveOneWinner() throws Exception {
+        verifyDefaultRace(false);
+    }
+
+    /**
+     * 并发将两个普通项设为默认项，只有后提交者保留默认标记。
+     *
+     * @throws Exception 并发请求失败
+     */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void concurrentDefaultUpdatesLeaveOneWinner() throws Exception {
+        verifyDefaultRace(true);
+    }
+
+    /**
+     * 验证两个事务提交后默认项唯一。
+     *
+     * @param editing 是否编辑已有项
+     * @throws Exception 并发请求失败
+     */
+    private void verifyDefaultRace(boolean editing) throws Exception {
+        login(UuidV7Util.nextId().toString());
+        var type = new DictTypeSaveRequest();
+        type.setDictCode("priority");
+        type.setDictName("优先级");
+        service.createType(type);
+        var pid = new AtomicInteger();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var firstWrite = prepareWrite("first", editing);
+            var secondWrite = prepareWrite("second", editing);
+            var second = transactions.execute(status -> {
+                firstWrite.run();
+                var result = executor.submit(UserContextHolder.wrap(() ->
+                        transactions.executeWithoutResult(other -> {
+                            pid.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                            secondWrite.run();
+                        })));
+                // 等待对方完成或确实被本事务阻塞，避免依赖线程调度速度。
+                await().pollInSameThread().atMost(Duration.ofSeconds(10)).until(() -> result.isDone()
+                        || pid.get() > 0 && Boolean.TRUE.equals(jdbc.queryForObject(
+                                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))", Boolean.class, pid.get())));
+                return result;
+            });
+            second.get(10, TimeUnit.SECONDS);
+            var items = service.listItems("priority", null, null);
+            assertEquals(2, items.size());
+            var defaults = items.stream().filter(SysDictItemEntity::getDefaultItem).toList();
+            assertEquals(1, defaults.size());
+            assertEquals("second", defaults.getFirst().getItemValue());
+        } finally {
+            // 独立事务已提交，仅清理本测试随机租户的数据。
+            jdbc.update("DELETE FROM system_admin.sys_dict_item WHERE tenant_id = ?", tenant);
+            jdbc.update("DELETE FROM system_admin.sys_dict_type WHERE tenant_id = ?", tenant);
+        }
+    }
+
+    /**
+     * 准备默认项写操作，编辑场景先提交普通项。
+     *
+     * @param value 字典值
+     * @param editing 是否编辑已有项
+     * @return 在独立事务内执行的写操作
+     */
+    private Runnable prepareWrite(String value, boolean editing) {
+        var request = new DictItemSaveRequest();
+        request.setItemLabel(value);
+        request.setItemValue(value);
+        request.setIsDefault(!editing);
+        if (!editing) {
+            return () -> service.createItem("priority", request);
+        }
+        var id = service.createItem("priority", request).getId();
+        request.setIsDefault(true);
+        return () -> service.updateItem(id, request);
     }
 }

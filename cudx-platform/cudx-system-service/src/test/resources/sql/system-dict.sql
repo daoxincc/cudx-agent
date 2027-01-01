@@ -1,4 +1,4 @@
--- 测试事务内按部署脚本创建字典表，测试完成后回滚。
+-- 按部署脚本创建测试字典表，数据由测试事务回滚或按随机租户清理。
 CREATE TABLE IF NOT EXISTS system_admin.sys_dict_type (
     id              UUID         PRIMARY KEY DEFAULT uuidv7(),
     tenant_id       VARCHAR(64)  NOT NULL DEFAULT 'default',

@@ -57,6 +57,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 @Service
 public class SystemDictServiceImpl implements SystemDictService {
 
+    /** 同一租户的同一字典共用类型行锁，即使尚无默认项也可串行写入。 */
+    private static final String TYPE_WRITE_LOCK = "FOR UPDATE";
+
     private static final Logger log = LoggerFactory.getLogger(SystemDictServiceImpl.class);
     private static final String CACHE_KEY_PREFIX = "cudx:dict:";
     private static final String VERSION_KEY_PREFIX = "cudx:dict:ver:";
@@ -297,6 +300,7 @@ public class SystemDictServiceImpl implements SystemDictService {
             throw BusinessException.of(SystemErrorCode.DICT_ITEM_NOT_FOUND);
         }
         String code = existing.getDictCode();
+        requireTypeByCode(tenantId, code);
         String newValue = request.getItemValue().trim();
         if (!Objects.equals(existing.getItemValue(), newValue)) {
             long duplicate = dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItemEntity>()
@@ -533,7 +537,10 @@ public class SystemDictServiceImpl implements SystemDictService {
      * @return 字典类型实体
      */
     private SysDictTypeEntity requireType(String tenantId, UUID id) {
-        SysDictTypeEntity entity = dictTypeMapper.selectById(id);
+        SysDictTypeEntity entity = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
+                .eq(SysDictTypeEntity::getTenantId, tenantId)
+                .eq(SysDictTypeEntity::getId, id)
+                .last(TYPE_WRITE_LOCK));
         if (entity == null || !Objects.equals(tenantId, entity.getTenantId())) {
             // 字典类型不存在
             throw BusinessException.of(SystemErrorCode.DICT_TYPE_NOT_FOUND);
@@ -551,7 +558,8 @@ public class SystemDictServiceImpl implements SystemDictService {
     private SysDictTypeEntity requireTypeByCode(String tenantId, String dictCode) {
         SysDictTypeEntity entity = dictTypeMapper.selectOne(new LambdaQueryWrapper<SysDictTypeEntity>()
                 .eq(SysDictTypeEntity::getTenantId, tenantId)
-                .eq(SysDictTypeEntity::getDictCode, dictCode));
+                .eq(SysDictTypeEntity::getDictCode, dictCode)
+                .last(TYPE_WRITE_LOCK));
         if (entity == null) {
             // 字典类型不存在：{0}
             throw BusinessException.of(SystemErrorCode.DICT_TYPE_NOT_FOUND_BY_CODE, dictCode);
