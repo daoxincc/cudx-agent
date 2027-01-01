@@ -1,6 +1,11 @@
 package com.cudx.cloud.gateway.filter;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
@@ -10,9 +15,13 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.net.InetSocketAddress;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -77,32 +86,58 @@ class GatewayCoreFiltersTest {
 
     @Test
     void accessLogFilter_logsNormalErrorStatusAndSanitizesSensitiveQueryParams() {
-        AccessLogGlobalFilter filter = new AccessLogGlobalFilter();
+        Logger logger = (Logger) LoggerFactory.getLogger(AccessLogGlobalFilter.class);
+        Level previous = logger.getLevel();
+        var logs = new ListAppender<ILoggingEvent>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            logger.setLevel(Level.DEBUG);
+            AccessLogGlobalFilter filter = new AccessLogGlobalFilter();
 
-        // 200 正常请求 + 敏感参数脱敏
-        MockServerWebExchange okEx = MockServerWebExchange.from(
-                MockServerHttpRequest.get("/api/v1/users?token=secret123&page=1").build());
-        okEx.getAttributes().put(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID, "trace-1");
-        okEx.getResponse().setStatusCode(HttpStatus.OK);
-        filter.filter(okEx, ex -> Mono.empty()).block();
+            // 200 正常请求 + 敏感参数脱敏
+            MockServerWebExchange okEx = MockServerWebExchange.from(
+                    MockServerHttpRequest.get("/api/v1/users?token=sample-one&page=1&refresh_token=sample-two"
+                                + "&accessToken=sample-three&client_secret=sample-four").build());
+            okEx.getAttributes().put(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID, "trace-1");
+            okEx.getResponse().setStatusCode(HttpStatus.OK);
+            filter.filter(okEx, ex -> Mono.empty()).block();
 
-        // 400 与 500 状态码
-        MockServerWebExchange warnEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/bad").build());
-        warnEx.getResponse().setStatusCode(HttpStatus.BAD_REQUEST);
-        filter.filter(warnEx, ex -> Mono.empty()).block();
+            // 400 与 500 状态码
+            MockServerWebExchange warnEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/bad").build());
+            warnEx.getResponse().setStatusCode(HttpStatus.BAD_REQUEST);
+            filter.filter(warnEx, ex -> Mono.empty()).block();
 
-        MockServerWebExchange errStatusEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/err").build());
-        errStatusEx.getResponse().setStatusCode(HttpStatus.INTERNAL_SERVER_ERROR);
-        filter.filter(errStatusEx, ex -> Mono.empty()).block();
+            MockServerWebExchange errStatusEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/err").build());
+            errStatusEx.getResponse().setStatusCode(HttpStatus.INTERNAL_SERVER_ERROR);
+            filter.filter(errStatusEx, ex -> Mono.empty()).block();
 
-        // OPTIONS 噪音请求
-        MockServerWebExchange optionsEx = MockServerWebExchange.from(MockServerHttpRequest.options("/api/v1/users").build());
-        optionsEx.getResponse().setStatusCode(HttpStatus.OK);
-        filter.filter(optionsEx, ex -> Mono.empty()).block();
+            // OPTIONS 噪音请求
+            MockServerWebExchange optionsEx = MockServerWebExchange.from(MockServerHttpRequest.options("/api/v1/users").build());
+            optionsEx.getResponse().setStatusCode(HttpStatus.OK);
+            filter.filter(optionsEx, ex -> Mono.empty()).block();
 
-        // 下游链路抛异常
-        MockServerWebExchange failEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/crash").build());
-        assertThrows(RuntimeException.class,
-                () -> filter.filter(failEx, ex -> Mono.error(new RuntimeException("downstream error"))).block());
+            // 下游链路抛异常
+            MockServerWebExchange failEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/crash").build());
+            assertThrows(RuntimeException.class,
+                    () -> filter.filter(failEx, ex -> Mono.error(new RuntimeException("downstream error?token=sample-five"))).block());
+
+            assertEquals(5, logs.list.size());
+            assertEquals(List.of(Level.INFO, Level.WARN, Level.ERROR, Level.DEBUG, Level.ERROR),
+                    logs.list.stream().map(ILoggingEvent::getLevel).toList());
+            String message = logs.list.getFirst().getFormattedMessage();
+            assertTrue(message.contains("page=1"));
+            for (String key : List.of("token", "refresh_token", "accessToken", "client_secret")) {
+                assertTrue(message.contains(key + "=***"), key);
+            }
+            for (var event : logs.list) {
+                assertFalse(event.getFormattedMessage().contains("sample-"));
+                assertNull(event.getThrowableProxy(), "访问日志不应附带可能包含原始请求的异常");
+            }
+        } finally {
+            logger.detachAppender(logs);
+            logs.stop();
+            logger.setLevel(previous);
+        }
     }
 }

@@ -42,7 +42,8 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
     public static final String ATTR_AUTH_USER = "cudx.auth.user";
 
     private static final Set<String> SENSITIVE_QUERY_KEYS = Set.of(
-            "access_token", "token", "password", "pwd", "secret", "api_key", "apikey", "authorization"
+            "accesstoken", "refreshtoken", "idtoken", "token", "password", "pwd", "secret",
+            "clientsecret", "apikey", "authorization"
     );
 
     /**
@@ -132,8 +133,9 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
             }
 
             if (error != null) {
+                // 异常消息及其原因链可能携带完整请求地址，访问日志仅记录异常类型。
                 log.error("网关访问异常 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | error={}",
-                        methodName, fullPath, routeId, target, status, costMs, user, clientIp, error.getMessage(), error);
+                        methodName, fullPath, routeId, target, status, costMs, user, clientIp, error.getClass().getName());
             } else if (clientCancelled) {
                 log.warn("网关访问中断 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={} | signal=CANCEL | clientAborted=true",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp);
@@ -184,7 +186,8 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
         return queryParams.entrySet().stream()
                 .map(entry -> {
                     String key = entry.getKey();
-                    boolean sensitive = key != null && SENSITIVE_QUERY_KEYS.contains(key.toLowerCase(Locale.ROOT));
+                    boolean sensitive = key != null && SENSITIVE_QUERY_KEYS.contains(
+                            key.replace("_", "").replace("-", "").toLowerCase(Locale.ROOT));
                     String value = sensitive ? "***" : String.join(",", entry.getValue());
                     return key + "=" + value;
                 })

@@ -83,7 +83,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 | GW-05 | 加载内部路径、白名单和字段处理配置 | 绑定项与默认值符合配置 | `GatewayAuthPropertiesBindingTest` | 通过（2） |
 | GW-06 | 发送普通请求、嵌套字段和错误输入 | 普通请求透传，合法字段还原，异常返回 400 | `RequestFieldDecryptGlobalFilterTest` | 通过（3） |
 | GW-07 | 处理内置兼容格式样本，模拟存储不可用 | 兼容格式与明文按约定处理，降级仍可获取公钥 | `GatewayRsaKeyManagerTest` | 通过（2） |
-| GW-08 | 处理来源地址、链路标识和含敏感参数的访问日志 | 规范化地址，链路标识可追踪，日志脱敏 | `GatewayCoreFiltersTest` | 通过（3） |
+| GW-08 | 处理来源地址、链路标识和含敏感参数的访问日志 | 规范化地址，链路标识可追踪，普通参数保留，令牌与客户端密钥脱敏，异常日志不附原始异常 | `GatewayCoreFiltersTest` | 通过（3） |
 | GW-09 | 模拟业务、未找到、下游和未知异常 | 返回约定状态与错误响应 | `GatewayGlobalExceptionHandlerTest` | 通过（1） |
 | GW-10 | 切换英文与默认语言 | 消息语言及错误标识正确 | `GatewayErrorI18nTest` | 通过（2） |
 | GW-11 | 获取公钥并模拟上游读取失败 | HTTP 响应保留公钥元数据，读取错误向上传递 | `CryptoPublicKeyControllerTest` | 通过（2） |
