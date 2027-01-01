@@ -47,6 +47,7 @@ public enum CommonErrorCode implements ErrorCode {
     GATEWAY_ROUTE_NOT_FOUND(404, "common.gateway.route_not_found", "请求路径不存在"),
     GATEWAY_SERVICE_UNAVAILABLE(503, "common.gateway.service_unavailable", "目标服务暂不可用，请稍后重试"),
     GATEWAY_DOWNSTREAM_TIMEOUT(503, "common.gateway.downstream_timeout", "下游服务连接失败或响应超时，请稍后重试"),
+    GATEWAY_TOO_MANY_REQUESTS(429, "common.gateway.too_many_requests", "请求过于频繁，请稍后重试"),
     GATEWAY_REQUEST_ERROR(400, "common.gateway.request_error", "请求处理异常，请检查后重试"),
     GATEWAY_INTERNAL_ERROR(500, "common.gateway.internal_error", "服务处理异常，请稍后重试");
 

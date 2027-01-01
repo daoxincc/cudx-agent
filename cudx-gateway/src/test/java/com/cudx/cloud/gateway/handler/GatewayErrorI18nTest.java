@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.cloud.gateway.support.NotFoundException;
 import org.springframework.context.MessageSource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import tools.jackson.databind.JsonNode;
@@ -53,5 +55,34 @@ class GatewayErrorI18nTest {
         assertEquals(503, json.get("code").asInt());
         assertEquals(CommonErrorCode.GATEWAY_SERVICE_UNAVAILABLE.messageCode(), json.get("messageCode").asString());
         assertEquals("目标服务暂不可用，请稍后重试", json.get("message").asString());
+    }
+
+    /** 框架异常原因可能包含内部路由信息，客户端只接收与状态匹配的本地化文案。 */
+    @Test
+    void statusReasonsAreReplacedByLocalizedMessages() {
+        assertStatusError(HttpStatus.FORBIDDEN, CommonErrorCode.FORBIDDEN.messageCode(),
+                "You do not have permission to perform this action");
+        assertStatusError(HttpStatus.BAD_GATEWAY, CommonErrorCode.GATEWAY_INTERNAL_ERROR.messageCode(),
+                "Service processing error, please try again later");
+        assertStatusError(HttpStatus.TOO_MANY_REQUESTS, CommonErrorCode.GATEWAY_TOO_MANY_REQUESTS.messageCode(),
+                "Too many requests, please try again later");
+    }
+
+    /**
+     * 核对框架状态异常响应。
+     *
+     * @param status 原始 HTTP 状态
+     * @param key 预期国际化键
+     * @param message 预期英文文案
+     */
+    private void assertStatusError(HttpStatus status, String key, String message) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/demo")
+                .header(HttpHeaders.ACCEPT_LANGUAGE, "en-US").build());
+        handler.handle(exchange, new ResponseStatusException(status, "internal-route-detail")).block();
+        var json = objectMapper.readTree(exchange.getResponse().getBodyAsString().block());
+        assertEquals(status, exchange.getResponse().getStatusCode());
+        assertEquals(status.value(), json.required("code").asInt());
+        assertEquals(key, json.required("messageCode").asString());
+        assertEquals(message, json.required("message").asString());
     }
 }

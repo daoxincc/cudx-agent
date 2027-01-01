@@ -109,7 +109,7 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
             HttpStatus status = HttpStatus.resolve(bizEx.getHttpStatus());
             HttpStatus effectiveStatus = status != null ? status : HttpStatus.BAD_REQUEST;
             boolean hasCode = bizEx.getMessageCode() != null && !bizEx.getMessageCode().isBlank();
-            String messageCode = hasCode ? bizEx.getMessageCode() : fallbackMessageCode(effectiveStatus.value());
+            String messageCode = hasCode ? bizEx.getMessageCode() : fallbackError(effectiveStatus.value()).messageCode();
             String message = hasCode
                     ? GatewayErrorResponseHelper.resolveMessage(
                             messageSource, bizEx.getMessageCode(), bizEx.getMessageArgs(), bizEx.getMessage(), locale)
@@ -123,21 +123,10 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
         if (ex instanceof ResponseStatusException rse) {
             HttpStatusCode statusCode = rse.getStatusCode();
             int code = statusCode.value();
-            if (code == HttpStatus.NOT_FOUND.value()) {
-                // 请求路径不存在
-                return fromCommonError(CommonErrorCode.GATEWAY_ROUTE_NOT_FOUND, locale);
-            }
-            if (code == HttpStatus.SERVICE_UNAVAILABLE.value()) {
-                // 目标服务暂不可用，请稍后重试
-                return fromCommonError(CommonErrorCode.GATEWAY_SERVICE_UNAVAILABLE, locale);
-            }
-            String messageCode = fallbackMessageCode(code);
-            String msg = rse.getReason() != null && !rse.getReason().isBlank()
-                    ? rse.getReason()
-                    : GatewayErrorResponseHelper.resolveMessage(
-                            // 请求处理异常，请检查后重试
-                            messageSource, CommonErrorCode.GATEWAY_REQUEST_ERROR, locale);
-            return new ErrorResolution(statusCode, code, messageCode, msg);
+            // 框架异常原因可能携带内部地址和请求细节，响应只使用受控文案并保留原状态码。
+            CommonErrorCode error = fallbackError(code);
+            String message = GatewayErrorResponseHelper.resolveMessage(messageSource, error, locale);
+            return new ErrorResolution(statusCode, code, error.messageCode(), message);
         }
         if (isDownstreamUnavailable(ex)) {
             // 下游服务连接失败或响应超时，请稍后重试
@@ -165,26 +154,28 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
     }
 
     /**
-     * 按 HTTP 状态码映射兜底国际化错误码键。
+     * 按 HTTP 状态码映射兜底错误码。
      *
      * @param status HTTP 状态码
-     * @return 公共错误码键
+     * @return 公共错误码
      */
-    private String fallbackMessageCode(int status) {
+    private CommonErrorCode fallbackError(int status) {
         return switch (status) {
             // 未登录或会话已过期，请重新登录
-            case 401 -> CommonErrorCode.UNAUTHORIZED.messageCode();
+            case 401 -> CommonErrorCode.UNAUTHORIZED;
             // 无权执行该操作
-            case 403 -> CommonErrorCode.FORBIDDEN.messageCode();
+            case 403 -> CommonErrorCode.FORBIDDEN;
             // 请求路径不存在
-            case 404 -> CommonErrorCode.GATEWAY_ROUTE_NOT_FOUND.messageCode();
+            case 404 -> CommonErrorCode.GATEWAY_ROUTE_NOT_FOUND;
+            // 请求过于频繁，请稍后重试
+            case 429 -> CommonErrorCode.GATEWAY_TOO_MANY_REQUESTS;
             // 目标服务暂不可用，请稍后重试
-            case 503 -> CommonErrorCode.GATEWAY_SERVICE_UNAVAILABLE.messageCode();
+            case 503 -> CommonErrorCode.GATEWAY_SERVICE_UNAVAILABLE;
             default -> status >= 500
                     // 服务处理异常，请稍后重试
-                    ? CommonErrorCode.GATEWAY_INTERNAL_ERROR.messageCode()
+                    ? CommonErrorCode.GATEWAY_INTERNAL_ERROR
                     // 请求处理异常，请检查后重试
-                    : CommonErrorCode.GATEWAY_REQUEST_ERROR.messageCode();
+                    : CommonErrorCode.GATEWAY_REQUEST_ERROR;
         };
     }
 
