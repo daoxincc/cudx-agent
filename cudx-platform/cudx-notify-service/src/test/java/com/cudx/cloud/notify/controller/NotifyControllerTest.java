@@ -16,6 +16,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.notify.controller.internal.NotifyInternalController;
 import com.cudx.cloud.notify.dto.AdminSendNoticeRequest;
 import com.cudx.cloud.notify.dto.NoticeInboxQuery;
+import com.cudx.cloud.notify.enums.NotifyErrorCode;
 import com.cudx.cloud.notify.push.NotifySseHub;
 import com.cudx.cloud.notify.service.NotifyService;
 import org.junit.jupiter.api.AfterEach;
@@ -23,10 +24,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -135,5 +139,57 @@ class NotifyControllerTest {
 
         when(notifyService.countUnread("default", "u1")).thenReturn(2L);
         assertEquals(2L, internalController.countUnread("u1", "default").data());
+    }
+
+    /** 无会话和空白用户均不能查询或订阅消息。 */
+    @Test
+    void unauthenticatedRequestsDoNotReadOrSubscribe() {
+        UserContextHolder.clear();
+        var read = assertThrows(BusinessException.class, controller::countUnread);
+        assertEquals(NotifyErrorCode.SESSION_EXPIRED.messageCode(), read.getMessageCode());
+        UserContextHolder.set(new UserContext(" ", "guest", "default", Set.of(), Set.of(),
+                false, null, null, DataScopeType.ALL, Set.of()));
+        var subscribe = assertThrows(BusinessException.class, controller::stream);
+        assertEquals(NotifyErrorCode.SESSION_EXPIRED.messageCode(), subscribe.getMessageCode());
+        verifyNoInteractions(notifyService, sseHub);
+    }
+
+    /** 缺少请求、标题或指定收件人时不应发信或查询全员名单。 */
+    @Test
+    void missingFieldsDoNotDispatch() {
+        var empty = assertThrows(BusinessException.class, () -> controller.sendNotice(null));
+        assertEquals(NotifyErrorCode.TITLE_REQUIRED.messageCode(), empty.getMessageCode());
+        var title = assertThrows(BusinessException.class, () -> controller.sendNotice(
+                new AdminSendNoticeRequest(null, "正文", "SYSTEM", "INFO", null, "ALL", null)));
+        assertEquals(NotifyErrorCode.TITLE_REQUIRED.messageCode(), title.getMessageCode());
+        var recipients = assertThrows(BusinessException.class, () -> controller.sendNotice(
+                new AdminSendNoticeRequest("提醒", "正文", "SYSTEM", "INFO", null, "USER", null)));
+        assertEquals(NotifyErrorCode.SELECT_AT_LEAST_ONE_RECIPIENT.messageCode(), recipients.getMessageCode());
+        verifyNoInteractions(noticeSender, systemAuthClient);
+    }
+
+    /** 全员名单无响应或响应无数据时禁止发送。 */
+    @Test
+    void absentDirectoryDataRejectsBroadcast() {
+        var request = new AdminSendNoticeRequest("公告", "正文", "SYSTEM", "INFO", null, "ALL", null);
+        when(systemAuthClient.listActiveUserIds("default")).thenReturn(null, R.<List<String>>ok(null));
+        var missing = assertThrows(BusinessException.class, () -> controller.sendNotice(request));
+        var empty = assertThrows(BusinessException.class, () -> controller.sendNotice(request));
+        assertEquals(NotifyErrorCode.NO_ACTIVE_RECIPIENTS.messageCode(), missing.getMessageCode());
+        assertEquals(NotifyErrorCode.NO_ACTIVE_RECIPIENTS.messageCode(), empty.getMessageCode());
+        verifyNoInteractions(noticeSender);
+    }
+
+    /** 全员发送计数与实际投递的去重收件人应一致。 */
+    @Test
+    void broadcastCountsOnlyDistinctNormalizedRecipients() {
+        when(systemAuthClient.listActiveUserIds("default"))
+                .thenReturn(R.ok(Arrays.asList(null, " alice ", " ", "alice", "bob")));
+        var result = controller.sendNotice(
+                new AdminSendNoticeRequest("公告", "正文", "SYSTEM", "INFO", null, "ALL", null));
+        var sent = ArgumentCaptor.forClass(NoticeSendCommand.class);
+        verify(noticeSender).send(sent.capture());
+        assertEquals(List.of("alice", "bob"), sent.getValue().recipientIds());
+        assertEquals(2, result.data().get("recipientCount"));
     }
 }

@@ -205,23 +205,36 @@ public class NotifyController {
         NoticeTargetType targetType = NoticeTargetType.fromString(request.targetType());
         if (targetType == NoticeTargetType.ALL) {
             R<List<String>> res = systemAuthClient.listActiveUserIds(user.tenantId());
-            List<String> allIds = (res != null && res.data() != null)
-                    ? res.data().stream().filter(id -> id != null && !id.isBlank()).distinct().toList()
-                    : List.of();
+            List<String> allIds = normalizeRecipientIds(res == null ? null : res.data());
             if (allIds.isEmpty()) {
                 // 当前租户下暂无可接收通知的启用状态用户
                 throw BusinessException.of(NotifyErrorCode.NO_ACTIVE_RECIPIENTS);
             }
             return allIds;
         }
-        List<String> specified = request.recipientIds() != null
-                ? request.recipientIds().stream().filter(id -> id != null && !id.isBlank()).map(String::trim).distinct().toList()
-                : List.of();
+        List<String> specified = normalizeRecipientIds(request.recipientIds());
         if (specified.isEmpty()) {
             // 请至少选择一位接收用户
             throw BusinessException.of(NotifyErrorCode.SELECT_AT_LEAST_ONE_RECIPIENT);
         }
         return specified;
+    }
+
+    /**
+     * 全员与指定用户发送均先去除空白再去重，保持返回人数与投递名单一致。
+     *
+     * @param ids 原始收件人编号
+     * @return 保留首次出现顺序的有效收件人编号
+     */
+    private List<String> normalizeRecipientIds(List<String> ids) {
+        if (ids == null) {
+            return List.of();
+        }
+        return ids.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
     }
 
     /**
