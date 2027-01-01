@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -161,6 +162,9 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
     @MockitoBean
     private AiExecutionClient aiExecutionClient;
 
+    @Autowired
+    private AutowireCapableBeanFactory beanFactory;
+
     private ReleaseBundleGateService gateService;
 
     @BeforeEach
@@ -173,10 +177,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
         assertTrue(AopUtils.isAopProxy(modelAdminService), "ModelAdminServiceImpl 必须走 Spring 事务代理 Bean");
         assertTrue(AopUtils.isAopProxy(runtimeGateService), "ReleaseBundleGateService 必须走 Spring 事务代理 Bean");
         // 直连本地 Mock LLM HTTP Server 的 OpenAI/Ollama 协议测试使用无 AiExecutionClient 的直连执行器
-        gateService = new ReleaseBundleGateService(
-                definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper,
-                new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper()), MASTER_KEY);
+        gateService = gateWith(new RuntimeSnapshotEvalCaseExecutor(new ObjectMapper()));
     }
 
     @AfterEach
@@ -254,9 +255,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
                     () -> gateService.activateBundle(TENANT, b1.getId(), true, "admin")).getCode());
 
             // 未装配真实执行器时默认 fail-closed 拒绝通过
-            ReleaseBundleGateService unconfiguredGate = new ReleaseBundleGateService(
-                    definitionMapper, providerMapper, snapshotMapper,
-                    bundleMapper, evalRunMapper, traceReceiptMapper, MASTER_KEY);
+            ReleaseBundleGateService unconfiguredGate = gateWith(null);
             EvalRunEntity unconfiguredEval = unconfiguredGate.executeEvalSuite(TENANT, b1.getId(),
                     new ReleaseBundleGateService.ExecuteEvalCommand(
                             List.of(new ReleaseBundleGateService.EvalCaseInput("c0", "订单变更", "订单变更")), 0.9),
@@ -453,9 +452,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
                 return new ReleaseBundleGateService.EvalCaseOutcome(
                         evalCase.caseId(), !isFirstManaged, isFirstManaged ? "FAIL" : "APPROVED_OK", "sim");
             };
-            ReleaseBundleGateService dilutionGate = new ReleaseBundleGateService(
-                    definitionMapper, providerMapper, snapshotMapper,
-                    bundleMapper, evalRunMapper, traceReceiptMapper, partialFailExecutor, MASTER_KEY);
+            ReleaseBundleGateService dilutionGate = gateWith(partialFailExecutor);
             List<ReleaseBundleGateService.EvalCaseInput> paddingCases = List.of(
                     new ReleaseBundleGateService.EvalCaseInput("pad-1", "p1", "APPROVED_OK"),
                     new ReleaseBundleGateService.EvalCaseInput("pad-2", "p2", "APPROVED_OK"),
@@ -717,9 +714,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(), !failRealManaged1, failRealManaged1 ? "FAIL" : "APPROVED_OK", "sim");
         };
-        ReleaseBundleGateService spoofGuardGate = new ReleaseBundleGateService(
-                definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper, singleNodeManagedFailExec, MASTER_KEY);
+        ReleaseBundleGateService spoofGuardGate = gateWith(singleNodeManagedFailExec);
         spoofGuardGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(List.of(multiNode1)));
         List<ReleaseBundleGateService.EvalCaseInput> spoofedPrefixCases = List.of(
                 new ReleaseBundleGateService.EvalCaseInput("s1::pilot-std-1", "p1", "APPROVED_OK"),
@@ -957,9 +952,7 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
             return new ReleaseBundleGateService.EvalCaseOutcome(
                     evalCase.caseId(), !failN4FirstManaged, failN4FirstManaged ? "FAIL" : "APPROVED_OK", "sim");
         };
-        ReleaseBundleGateService perNodeManagedGate = new ReleaseBundleGateService(
-                definitionMapper, providerMapper, snapshotMapper,
-                bundleMapper, evalRunMapper, traceReceiptMapper, node4ManagedFailExec, MASTER_KEY);
+        ReleaseBundleGateService perNodeManagedGate = gateWith(node4ManagedFailExec);
         perNodeManagedGate.setWorkflowInternalClient((defId, version, tenantId) -> R.ok(fourNodes));
         List<ReleaseBundleGateService.EvalCaseInput> sevenPads = List.of(
                 new ReleaseBundleGateService.EvalCaseInput("pad-1", "p1", "APPROVED_OK"),
@@ -991,5 +984,18 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
         jdbcTemplate.update("DELETE FROM platform_admin.model_config_snapshot WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM platform_admin.model_definition WHERE tenant_id = ?", TENANT);
         jdbcTemplate.update("DELETE FROM platform_admin.model_provider WHERE tenant_id = ?", TENANT);
+    }
+
+    /**
+     * 让不同执行器的门禁实例也经过 Spring 事务后处理器，同时保留各场景指定的客户端。
+     * @param executor 评估执行器，空值表示未配置
+     * @return 带事务代理的门禁服务
+     */
+    private ReleaseBundleGateService gateWith(ReleaseBundleGateService.EvalCaseExecutor executor) {
+        var target = new ReleaseBundleGateService(definitionMapper, providerMapper, snapshotMapper,
+                bundleMapper, evalRunMapper, traceReceiptMapper, executor, MASTER_KEY);
+        var proxy = (ReleaseBundleGateService) beanFactory.initializeBean(target, "g3Gate" + UUID.randomUUID());
+        assertTrue(AopUtils.isAopProxy(proxy));
+        return proxy;
     }
 }
