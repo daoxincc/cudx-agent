@@ -120,8 +120,9 @@ class AgentAppServiceImplTest {
         when(appMapper.selectOne(any())).thenReturn(app);
         service.updateAppMeta(appId, new AgentAppService.SaveAppCommand(
                 "hr-bot", "HR 智能助手", "Star", "升级版", "WORKFLOW", "ORG", "DISABLED"));
-        verify(appMapper).updateById(app);
-        assertEquals("DISABLED", app.getStatus());
+        verify(appMapper).update(org.mockito.ArgumentMatchers.argThat(
+                (com.baomidou.mybatisplus.core.conditions.Wrapper<AgentAppEntity> update) ->
+                        update.getSqlSet().contains("status") && !update.getSqlSet().contains("published_version_id")));
 
         // 保存草稿
         AgentAppVersionEntity draft = buildVersion(appId, 0, true);
@@ -267,5 +268,32 @@ class AgentAppServiceImplTest {
         v.setSuggestedQuestions("[\"q1\"]");
         v.setUpdatedAt(OffsetDateTime.now());
         return v;
+    }
+
+    /** 缺少租户时拒绝解析，批量发现返回空结果。 */
+    @Test
+    void missingTenantCannotResolveApplications() {
+        UUID id = UUID.randomUUID();
+        for (String tenant : new String[]{null, " "}) {
+            assertThrows(BusinessException.class, () -> service.resolveRuntimeConfig(id, tenant, false));
+            assertThrows(BusinessException.class, () -> service.resolveRuntimeConfigByCode("demo", tenant));
+            assertThrows(BusinessException.class, () -> service.resolveRuntimeConfigByVersion(id, id, tenant));
+            assertTrue(service.listPublishedRuntimeConfigs(tenant).isEmpty());
+            assertTrue(service.listAssetGrantMap("AGENT", tenant).isEmpty());
+        }
+        org.mockito.Mockito.verifyNoInteractions(appMapper, versionMapper, grantMapper);
+    }
+
+    /** 应用名称和查询编码缺失时不能进入持久层。 */
+    @Test
+    void invalidMetadataCannotWrite() {
+        UUID id = UUID.randomUUID();
+        assertThrows(BusinessException.class, () -> service.updateAppMeta(id, null));
+        for (String blank : new String[]{null, " "}) {
+            assertThrows(BusinessException.class, () -> service.updateAppMeta(id,
+                    new AgentAppService.SaveAppCommand("app", blank, null, null, null, null, null)));
+            assertThrows(BusinessException.class, () -> service.resolveRuntimeConfigByCode(blank, "t1"));
+        }
+        org.mockito.Mockito.verifyNoInteractions(appMapper, versionMapper);
     }
 }

@@ -139,6 +139,7 @@ public class AgentAppServiceImpl implements AgentAppService {
 
     /** 查询指定 Agent 应用详情（含草稿配置、版本历史与授权角色）。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> getAppDetail(UUID appId) {
         UserContext ctx = requireUser();
         AgentAppEntity app = requireManageableApp(appId, ctx);
@@ -212,23 +213,28 @@ public class AgentAppServiceImpl implements AgentAppService {
             // 应用名称不能为空
             throw BusinessException.of(PlatformAdminErrorCode.AGENT_NAME_REQUIRED);
         }
-        AgentAppEntity app = requireManageableApp(appId, ctx);
-        app.setName(cmd.name().trim());
+        requireManageableApp(appId, ctx);
+        // 编辑基本信息不能回写读取时的发布指针，也不能覆盖未提交的可选字段。
+        var update = new LambdaUpdateWrapper<AgentAppEntity>()
+                .eq(AgentAppEntity::getId, appId)
+                .eq(AgentAppEntity::getTenantId, ctx.tenantId())
+                .set(AgentAppEntity::getName, cmd.name().trim())
+                .set(AgentAppEntity::getDescription, cmd.description() != null ? cmd.description().trim() : "")
+                .set(AgentAppEntity::getUpdatedAt, OffsetDateTime.now());
         if (cmd.icon() != null && !cmd.icon().isBlank()) {
-            app.setIcon(cmd.icon().trim());
+            update.set(AgentAppEntity::getIcon, cmd.icon().trim());
         }
-        app.setDescription(cmd.description() != null ? cmd.description().trim() : "");
         if (cmd.mode() != null && !cmd.mode().isBlank()) {
-            app.setMode(AgentMode.parseOrDefault(cmd.mode()).name());
+            update.set(AgentAppEntity::getMode, AgentMode.parseOrDefault(cmd.mode()).name());
         }
         if (cmd.visibility() != null && !cmd.visibility().isBlank()) {
-            app.setVisibility(normalizeVisibility(cmd.visibility()));
+            update.set(AgentAppEntity::getVisibility, normalizeVisibility(cmd.visibility()));
         }
         if (cmd.status() != null && !cmd.status().isBlank()) {
-            app.setStatus(EnableStatus.DISABLED.name().equalsIgnoreCase(cmd.status())
+            update.set(AgentAppEntity::getStatus, EnableStatus.DISABLED.name().equalsIgnoreCase(cmd.status())
                     ? EnableStatus.DISABLED.name() : EnableStatus.ACTIVE.name());
         }
-        appMapper.updateById(app);
+        appMapper.update(update);
     }
 
     /** 保存 Agent 应用草稿配置。 */

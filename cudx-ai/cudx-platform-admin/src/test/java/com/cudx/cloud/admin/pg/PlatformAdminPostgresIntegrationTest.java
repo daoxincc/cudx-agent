@@ -13,6 +13,7 @@ import com.cudx.cloud.admin.mapper.AiTokenUsageLedgerMapper;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.PromptService;
+import com.cudx.cloud.admin.service.AgentAppService;
 import com.cudx.cloud.admin.service.impl.AgentAppServiceImpl;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.aop.support.AopUtils;
@@ -361,5 +363,62 @@ class PlatformAdminPostgresIntegrationTest extends PlatformAdminPostgresSupport 
         assertEquals(List.of(kb), runtime.kbIds());
         assertEquals(List.of("skill"), runtime.skillNames());
         assertEquals(runtime, agentAppService.listPublishedRuntimeConfigs(TENANT_A).getFirst());
+    }
+
+    /** 以当前租户的管理员身份编辑应用。 */
+    private void loginEditor() {
+        UserContextHolder.set(new UserContext("owner", "owner", TENANT_A, Set.of(), Set.of(),
+                true, null, null, DataScopeType.ALL, Set.of()));
+    }
+
+    /** 元数据编辑只写入指定字段，空值保留可选配置及发布指针。 */
+    @Test
+    void metadataDoesNotReplacePublishedVersion() {
+        loginEditor();
+        UUID version = UuidV7Util.nextId();
+        UUID app = insertApp(version);
+        agentAppService.updateAppMeta(app, new AgentAppService.SaveAppCommand(
+                "ignored", " first ", " Star ", " desc ", "REACT", "ORG", "DISABLED"));
+        var first = appMapper.selectById(app);
+        assertEquals("DISABLED", first.getStatus());
+        assertEquals("desc", first.getDescription());
+        for (String empty : new String[]{null, " "}) {
+            agentAppService.updateAppMeta(app, new AgentAppService.SaveAppCommand(
+                    "ignored", " next ", empty, null, empty, empty, empty));
+            var saved = appMapper.selectById(app);
+            assertEquals("next", saved.getName());
+            assertEquals("Star", saved.getIcon());
+            assertEquals("ORG", saved.getVisibility());
+            assertEquals("REACT", saved.getMode());
+            assertEquals("DISABLED", saved.getStatus());
+            assertEquals(version, saved.getPublishedVersionId());
+        }
+    }
+
+    /**
+     * 从数据库重新加载草稿，核对采样和上下文边界。
+     * @param temperature 采样温度
+     * @param topP 核采样阈值
+     * @param messages 消息数
+     * @param chars 字符数
+     */
+    @ParameterizedTest
+    @CsvSource({"0,0.01,0,1000", "2,1,20,4000", "-0.1,0,-1,999", "2.1,1.1,-1,0", "0,1.1,-1,1000"})
+    void draftSettingsRoundTrip(double temperature, double topP, int messages, int chars) {
+        loginEditor();
+        UUID app = insertApp(null);
+        agentAppService.saveDraft(app, new AgentAppService.SaveDraftCommand(
+                null, null, null, null, null, null, null, false, false, null, null,
+                temperature, topP, messages, chars));
+        var draft = (Map<?, ?>) agentAppService.getAppDetail(app).get("draft");
+        assertEquals(temperature >= 0 && temperature <= 2 ? temperature : null, draft.get("temperature"));
+        assertEquals(topP > 0 && topP <= 1 ? topP : null, draft.get("topP"));
+        assertEquals(messages >= 0 ? messages : null, draft.get("contextMaxMessages"));
+        assertEquals(chars >= 1000 ? chars : null, draft.get("contextMaxChars"));
+        assertEquals(List.of(), draft.get("suggestedQuestions"));
+        assertEquals(List.of(), draft.get("toolCodes"));
+        assertEquals(false, draft.get("memoryEnabled"));
+        assertThrows(BusinessException.class, () -> agentAppService.resolveRuntimeConfigByCode(app.toString(), TENANT_A));
+        assertNotNull(agentAppService.resolveRuntimeConfig(app, TENANT_A, true));
     }
 }
