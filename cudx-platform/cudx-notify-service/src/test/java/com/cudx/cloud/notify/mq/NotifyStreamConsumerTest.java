@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 import static org.awaitility.Awaitility.await;
 
@@ -153,15 +154,51 @@ class NotifyStreamConsumerTest {
     @Test
     @EnabledIfSystemProperty(named = "cudx.redis.test.port", matches = "[0-9]+")
     void consumersResumeFromRetainedBacklog() {
+        withTestStream((redis, props) -> {
+            consumeQueuedNotice(redis, props, "first");
+            consumeQueuedNotice(redis, props, "second");
+            verify(notifyService, times(2)).persistAndDispatch(any(NoticeSendCommand.class));
+        });
+    }
+
+    /** 消费期间流被清除并重新写入时，消费组应自动重建并处理新消息。 */
+    @Test
+    @EnabledIfSystemProperty(named = "cudx.redis.test.port", matches = "[0-9]+")
+    void missingGroupIsRecreatedWhileRunning() {
+        withTestStream((redis, props) -> {
+            var worker = new NotifyStreamConsumer(redis, notifyService, new ObjectMapper(), props, "recovery");
+            String key = props.getStreamKey();
+            var stream = redis.opsForStream();
+            try {
+                var before = enqueue(redis, key, "before");
+                worker.start();
+                verify(notifyService, timeout(5000)).persistAndDispatch(before);
+                await().atMost(Duration.ofSeconds(5)).until(() ->
+                        stream.pending(key, NotifyStreamConstants.CONSUMER_GROUP).getTotalPendingMessages() == 0);
+                assertTrue(redis.delete(key));
+                var after = enqueue(redis, key, "after");
+                verify(notifyService, timeout(12000)).persistAndDispatch(after);
+                await().atMost(Duration.ofSeconds(5)).until(() ->
+                        stream.pending(key, NotifyStreamConstants.CONSUMER_GROUP).getTotalPendingMessages() == 0);
+            } finally {
+                worker.stop();
+            }
+        });
+    }
+
+    /**
+     * 为消费测试创建独立连接与随机流并清理。
+     *
+     * @param scenario 消费场景
+     */
+    private void withTestStream(BiConsumer<StringRedisTemplate, NotifyTransportProperties> scenario) {
         var factory = new LettuceConnectionFactory("127.0.0.1", Integer.getInteger("cudx.redis.test.port"));
         factory.afterPropertiesSet();
         var redis = new StringRedisTemplate(factory);
         var props = new NotifyTransportProperties();
         props.setStreamKey("cudx:notify:test:" + UUID.randomUUID());
         try {
-            consumeQueuedNotice(redis, props, "first");
-            consumeQueuedNotice(redis, props, "second");
-            verify(notifyService, times(2)).persistAndDispatch(any(NoticeSendCommand.class));
+            scenario.accept(redis, props);
         } finally {
             redis.delete(props.getStreamKey());
             factory.destroy();
@@ -176,12 +213,9 @@ class NotifyStreamConsumerTest {
      * @param eventId 业务事件号
      */
     private void consumeQueuedNotice(StringRedisTemplate redis, NotifyTransportProperties props, String eventId) {
-        var mapper = new ObjectMapper();
-        var command = new NoticeSendCommand("default", null, eventId, null, null, null, "通知", "内容",
-                List.of("u1"), null, null, null, null, null, null);
         String key = props.getStreamKey();
-        redis.opsForStream().add(key, Map.of(NotifyStreamConstants.PAYLOAD_FIELD, mapper.writeValueAsString(command)));
-        var worker = new NotifyStreamConsumer(redis, notifyService, mapper, props, "test");
+        var command = enqueue(redis, key, eventId);
+        var worker = new NotifyStreamConsumer(redis, notifyService, new ObjectMapper(), props, "test");
         try {
             worker.start();
             verify(notifyService, timeout(5000)).persistAndDispatch(command);
@@ -190,5 +224,21 @@ class NotifyStreamConsumerTest {
         } finally {
             worker.stop();
         }
+    }
+
+    /**
+     * 向隔离流写入有效通知。
+     *
+     * @param redis 隔离测试连接
+     * @param key 流键
+     * @param eventId 业务事件号
+     * @return 入队的通知命令
+     */
+    private NoticeSendCommand enqueue(StringRedisTemplate redis, String key, String eventId) {
+        var mapper = new ObjectMapper();
+        var command = new NoticeSendCommand("default", null, eventId, null, null, null, "通知", "内容",
+                List.of("u1"), null, null, null, null, null, null);
+        redis.opsForStream().add(key, Map.of(NotifyStreamConstants.PAYLOAD_FIELD, mapper.writeValueAsString(command)));
+        return command;
     }
 }

@@ -9,6 +9,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
@@ -138,8 +139,9 @@ public class NotifyStreamConsumer {
                     break;
                 }
                 String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-                if (msg.contains("NOGROUP")) {
-                    ensureGroupExists(streamKey, group);
+                // 客户端可能将消费组错误包装成通用异常，重建失败时仍需退避。
+                if (hasGroupError(ex, "NOGROUP") && ensureGroupExists(streamKey, group)) {
+                    backoffMs = INITIAL_BACKOFF_MS;
                 } else {
                     log.warn("Redis Stream 站内信消费异常，将在 {}ms 后退避重试：{}", backoffMs, msg);
                     sleepQuietly(backoffMs);
@@ -275,18 +277,34 @@ public class NotifyStreamConsumer {
      *
      * @param streamKey Stream Key
      * @param group     消费组名
+     * @return 消费组已创建或已存在时返回真
      */
-    private void ensureGroupExists(String streamKey, String group) {
+    private boolean ensureGroupExists(String streamKey, String group) {
         try {
             // 新组从最早保留的消息开始读取，已有组由服务端保留消费进度。
             redisTemplate.opsForStream().createGroup(streamKey, ReadOffset.from("0-0"), group);
             log.info("已创建 Redis Stream 消费组 [{}]，所属 Stream [{}]", group, streamKey);
+            return true;
         } catch (Exception ex) {
-            String msg = ex.getMessage();
-            if (msg == null || !msg.contains("BUSYGROUP")) {
-                log.debug("确保 Redis Stream 消费组 [{}] 存在结果：{}", group, msg);
+            if (hasGroupError(ex, "BUSYGROUP")) {
+                return true;
             }
+            log.warn("创建通知消费组失败，消费组={}，原因={}", group, ex.getMessage());
+            return false;
         }
+    }
+
+    /**
+     * 识别客户端直接返回或包装在根异常中的消费组错误。
+     *
+     * @param ex 消费异常
+     * @param code 服务端错误标识
+     * @return 是否匹配错误标识
+     */
+    private boolean hasGroupError(Exception ex, String code) {
+        String message = ex.getMessage();
+        String cause = NestedExceptionUtils.getMostSpecificCause(ex).getMessage();
+        return (message != null && message.contains(code)) || (cause != null && cause.contains(code));
     }
 
     /**
