@@ -598,7 +598,8 @@ public class PromptServiceImpl implements PromptService {
             return List.of();
         }
         try {
-            return objectMapper.readValue(json, List.class);
+            var parsed = objectMapper.readValue(json, List.class);
+            return parsed != null ? parsed : List.of();
         } catch (Exception ex) {
             log.debug("解析 Prompt 变量 JSON 失败: {}", ex.getMessage());
             return List.of();
@@ -617,7 +618,8 @@ public class PromptServiceImpl implements PromptService {
             return Map.of();
         }
         try {
-            return objectMapper.readValue(json, Map.class);
+            var parsed = objectMapper.readValue(json, Map.class);
+            return parsed != null ? parsed : Map.of();
         } catch (Exception ex) {
             log.debug("解析 Prompt 模型参数 JSON 失败: {}", ex.getMessage());
             return Map.of();

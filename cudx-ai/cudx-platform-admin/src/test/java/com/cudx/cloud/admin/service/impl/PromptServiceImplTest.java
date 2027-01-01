@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.admin.entity.PromptTemplateEntity;
 import com.cudx.cloud.admin.entity.PromptVersionEntity;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.admin.mapper.PromptTemplateMapper;
 import com.cudx.cloud.admin.mapper.PromptVersionMapper;
 import com.cudx.cloud.admin.service.PromptService;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
@@ -230,5 +233,79 @@ class PromptServiceImplTest {
         var preview = service.renderPreview("{{ name }}{{empty}}", "{{path}} {{unknown}}", variables);
         assertEquals("{{ name }}", preview.get("renderedSystemPrompt"));
         assertEquals("$1\\tmp {{unknown}}", preview.get("renderedUserPrompt"));
+    }
+
+    /** 无效查询参数应返回对应的业务错误。 */
+    @Test
+    void rejectsMissingRuntimeArguments() {
+        assertEquals(PlatformAdminErrorCode.PROMPT_RENDER_REQUEST_REQUIRED.messageCode(),
+                assertThrows(BusinessException.class, () -> service.render(null)).getMessageCode());
+        assertEquals(PlatformAdminErrorCode.TENANT_ID_REQUIRED.messageCode(),
+                assertThrows(BusinessException.class, () -> service.getPublishedByCode("app", null)).getMessageCode());
+        assertEquals(PlatformAdminErrorCode.TENANT_ID_REQUIRED.messageCode(),
+                assertThrows(BusinessException.class, () -> service.getByVersionId(null, " ")).getMessageCode());
+        assertEquals(PlatformAdminErrorCode.PROMPT_VERSION_ID_REQUIRED.messageCode(),
+                assertThrows(BusinessException.class, () -> service.getByVersionId(null, "t")).getMessageCode());
+        for (String code : new String[]{null, " "}) {
+            assertEquals(PlatformAdminErrorCode.PROMPT_CODE_REQUIRED.messageCode(),
+                    assertThrows(BusinessException.class, () -> service.getPublishedByCode(code, "t")).getMessageCode());
+        }
+    }
+
+    /** 区分未发布、找不到模板和找不到指定版本。 */
+    @Test
+    void reportsMissingPublicationPrecisely() {
+        UUID id = UUID.randomUUID();
+        when(templateMapper.selectOne(any())).thenReturn(null).thenReturn(buildTemplate(id, "demo", null));
+        assertEquals(PlatformAdminErrorCode.PROMPT_NOT_FOUND_BY_CODE.messageCode(),
+                assertThrows(BusinessException.class, () -> service.getPublishedByCode("demo", "t")).getMessageCode());
+        assertEquals(PlatformAdminErrorCode.PROMPT_UNPUBLISHED_BY_CODE.messageCode(),
+                assertThrows(BusinessException.class, () -> service.getPublishedByCode("demo", "t")).getMessageCode());
+        assertEquals(PlatformAdminErrorCode.PROMPT_VERSION_NOT_FOUND.messageCode(),
+                assertThrows(BusinessException.class, () -> service.getByVersionId(id, "t")).getMessageCode());
+    }
+
+    /** 模板缺少名称和编码时拒绝创建。 */
+    @Test
+    void rejectsIncompleteTemplate() {
+        assertThrows(BusinessException.class, () -> service.createTemplate(null));
+        for (String missing : new String[]{null, " "}) {
+            var noCode = new PromptService.SaveTemplateCommand(missing, "模板", null, null);
+            var noName = new PromptService.SaveTemplateCommand("demo", missing, null, null);
+            assertEquals(PlatformAdminErrorCode.PROMPT_TEMPLATE_CODE_REQUIRED.messageCode(),
+                    assertThrows(BusinessException.class, () -> service.createTemplate(noCode)).getMessageCode());
+            assertEquals(PlatformAdminErrorCode.PROMPT_TEMPLATE_NAME_REQUIRED.messageCode(),
+                    assertThrows(BusinessException.class, () -> service.createTemplate(noName)).getMessageCode());
+        }
+    }
+
+    /**
+     * 旧数据缺少有效变量声明时从模板提取，缺失值保留原占位符。
+     * @param json 历史变量和参数配置
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"null", " ", "broken"})
+    void rendersDespiteMissingMetadata(String json) {
+        UUID app = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var version = buildVersion(id, app, 1, "{{x}} {{y}}", "{{x}}");
+        version.setVariablesSchema(json);
+        version.setModelParams(json);
+        when(templateMapper.selectOne(any())).thenReturn(buildTemplate(app, "demo", id));
+        when(versionMapper.selectOne(any())).thenReturn(version);
+        Map<String, Object> vars = new HashMap<>();
+        vars.put(" x ", 3);
+        vars.put("y", null);
+        vars.put(" ", "ignored");
+        vars.put(null, "ignored");
+        var result = service.render(new PromptRenderRequest("tenant-a", "demo", null, vars));
+        assertEquals("3 {{y}}", result.renderedSystemPrompt());
+        assertEquals("3", result.renderedUserPrompt());
+        assertEquals(List.of("y"), result.missingVariables());
+        assertEquals(Map.of(), result.modelParams());
+        when(templateMapper.selectList(any())).thenReturn(List.of(buildTemplate(app, "demo", id)));
+        var item = service.listTemplates(null).getFirst();
+        assertEquals(List.of(), item.get("publishedVariables"));
+        assertEquals(Map.of(), item.get("publishedModelParams"));
     }
 }
