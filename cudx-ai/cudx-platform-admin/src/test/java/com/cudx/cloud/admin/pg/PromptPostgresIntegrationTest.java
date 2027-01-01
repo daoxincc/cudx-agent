@@ -1,5 +1,7 @@
 package com.cudx.cloud.admin.pg;
 
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
+
 import com.cudx.cloud.admin.service.PromptService;
 import com.cudx.cloud.admin.service.impl.PromptServiceImpl;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -28,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -64,7 +67,7 @@ class PromptPostgresIntegrationTest extends PlatformAdminPostgresSupport {
     @AfterEach
     void tearDown() {
         UserContextHolder.clear();
-        jdbc.update("DELETE FROM platform_admin.prompt_version WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM platform_admin.prompt_version WHERE tenant_id IN (?, ?)", tenant, "b_" + tenant);
         jdbc.update("DELETE FROM platform_admin.prompt_template WHERE tenant_id = ?", tenant);
     }
 
@@ -91,7 +94,8 @@ class PromptPostgresIntegrationTest extends PlatformAdminPostgresSupport {
     @Test
     void deleteRejectsPendingVersion() throws Exception {
         overlap(() -> prompts.deleteTemplate(template), () ->
-                assertThrows(BusinessException.class, () -> saveVersion(true)));
+                assertEquals(PlatformAdminErrorCode.PROMPT_TEMPLATE_NOT_FOUND.messageCode(),
+                        assertThrows(BusinessException.class, () -> saveVersion(true)).getMessageCode()));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM platform_admin.prompt_version WHERE template_id = ?",
                 Integer.class, template));
     }
@@ -128,5 +132,40 @@ class PromptPostgresIntegrationTest extends PlatformAdminPostgresSupport {
             });
             pending.get(10, TimeUnit.SECONDS);
         }
+    }
+
+    /** 即使属于同一租户，也不能从其他模板加载版本。 */
+    @Test
+    void rejectsVersionFromAnotherTemplate() {
+        prompts.createTemplate(new PromptService.SaveTemplateCommand("other", "其他模板", null, null));
+        UUID other = prompts.getPublishedByCode("other", tenant).versionId();
+        jdbc.update("UPDATE platform_admin.prompt_template SET published_version_id = ? WHERE id = ?", other, template);
+        assertInvalidPublication(1L);
+    }
+
+    /** 模拟历史数据中模板与版本租户不一致，双向读取都必须校验归属。 */
+    @Test
+    void rejectsMismatchedTenantInBothDirections() {
+        UUID version = saveVersion(true);
+        String other = "b_" + tenant;
+        jdbc.update("UPDATE platform_admin.prompt_version SET tenant_id = ? WHERE template_id = ?", other, template);
+        assertEquals(PlatformAdminErrorCode.PROMPT_OWNER_TEMPLATE_NOT_FOUND.messageCode(),
+                assertThrows(BusinessException.class, () -> prompts.getByVersionId(version, other)).getMessageCode());
+        assertInvalidPublication(0L);
+    }
+
+    /**
+     * 校验失效引用不会返回其他模板的发布信息。
+     * @param count 本模板当前租户版本数量
+     */
+    private void assertInvalidPublication(long count) {
+        assertEquals(PlatformAdminErrorCode.PROMPT_PUBLISHED_VERSION_NOT_FOUND.messageCode(),
+                assertThrows(BusinessException.class, () -> prompts.getPublishedByCode("demo", tenant)).getMessageCode());
+        var item = prompts.listTemplates("demo").getFirst();
+        assertEquals(count, item.get("versionCount"));
+        assertNull(item.get("publishedVersionId"));
+        assertNull(item.get("publishedVersionNo"));
+        assertEquals(List.of(), item.get("publishedVariables"));
+        assertEquals(Map.of(), item.get("publishedModelParams"));
     }
 }

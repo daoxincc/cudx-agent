@@ -83,17 +83,17 @@ public class PromptServiceImpl implements PromptService {
         List<PromptTemplateEntity> templates = templateMapper.selectList(qw);
         List<Map<String, Object>> result = new ArrayList<>(templates.size());
         for (PromptTemplateEntity t : templates) {
-            PromptVersionEntity published = t.getPublishedVersionId() != null
-                    ? versionMapper.selectById(t.getPublishedVersionId()) : null;
+            PromptVersionEntity published = findPublishedVersion(t);
             Long versionCount = versionMapper.selectCount(new LambdaQueryWrapper<PromptVersionEntity>()
-                    .eq(PromptVersionEntity::getTemplateId, t.getId()));
+                    .eq(PromptVersionEntity::getTemplateId, t.getId())
+                    .eq(PromptVersionEntity::getTenantId, ctx.tenantId()));
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", t.getId());
             item.put("code", t.getCode());
             item.put("name", t.getName());
             item.put("category", t.getCategory());
             item.put("description", t.getDescription());
-            item.put("publishedVersionId", t.getPublishedVersionId());
+            item.put("publishedVersionId", published != null ? published.getId() : null);
             item.put("publishedVersionNo", published != null ? published.getVersionNo() : null);
             item.put("publishedVariables", published != null ? parseJsonList(published.getVariablesSchema()) : List.of());
             item.put("publishedModelParams", published != null ? parseJsonMap(published.getModelParams()) : Map.of());
@@ -323,7 +323,7 @@ public class PromptServiceImpl implements PromptService {
             // Prompt 模板尚未发布可用版本：{0}
             throw BusinessException.of(PlatformAdminErrorCode.PROMPT_UNPUBLISHED_BY_CODE, code);
         }
-        PromptVersionEntity version = versionMapper.selectById(tpl.getPublishedVersionId());
+        PromptVersionEntity version = findPublishedVersion(tpl);
         if (version == null) {
             // Prompt 已发布版本不存在：{0}
             throw BusinessException.of(PlatformAdminErrorCode.PROMPT_PUBLISHED_VERSION_NOT_FOUND, code);
@@ -346,7 +346,9 @@ public class PromptServiceImpl implements PromptService {
             // Prompt 版本不存在
             throw BusinessException.of(PlatformAdminErrorCode.PROMPT_VERSION_NOT_FOUND);
         }
-        PromptTemplateEntity tpl = templateMapper.selectById(version.getTemplateId());
+        PromptTemplateEntity tpl = templateMapper.selectOne(new LambdaQueryWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getId, version.getTemplateId())
+                .eq(PromptTemplateEntity::getTenantId, safeTenant));
         if (tpl == null) {
             // 所属 Prompt 模板不存在
             throw BusinessException.of(PlatformAdminErrorCode.PROMPT_OWNER_TEMPLATE_NOT_FOUND);
@@ -620,5 +622,20 @@ public class PromptServiceImpl implements PromptService {
             log.debug("解析 Prompt 模型参数 JSON 失败: {}", ex.getMessage());
             return Map.of();
         }
+    }
+
+    /**
+     * 只接受当前租户下属于本模板的发布版本。
+     * @param template 提示词模板
+     * @return 已发布版本，未发布或引用失效时返回空
+     */
+    private PromptVersionEntity findPublishedVersion(PromptTemplateEntity template) {
+        if (template.getPublishedVersionId() == null) {
+            return null;
+        }
+        return versionMapper.selectOne(new LambdaQueryWrapper<PromptVersionEntity>()
+                .eq(PromptVersionEntity::getId, template.getPublishedVersionId())
+                .eq(PromptVersionEntity::getTemplateId, template.getId())
+                .eq(PromptVersionEntity::getTenantId, template.getTenantId()));
     }
 }

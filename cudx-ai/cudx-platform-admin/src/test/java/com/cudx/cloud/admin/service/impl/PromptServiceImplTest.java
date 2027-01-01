@@ -87,7 +87,7 @@ class PromptServiceImplTest {
         ver.setModelParams("{\"temperature\":0.2}");
 
         when(templateMapper.selectList(any())).thenReturn(List.of(tpl));
-        when(versionMapper.selectById(verId)).thenReturn(ver);
+        when(versionMapper.selectOne(any())).thenReturn(ver);
         when(versionMapper.selectCount(any())).thenReturn(2L);
 
         List<Map<String, Object>> list = service.listTemplates("qa");
@@ -165,7 +165,7 @@ class PromptServiceImplTest {
         ver.setModelParams("{\"temperature\":0.3}");
 
         when(templateMapper.selectOne(any())).thenReturn(tpl);
-        when(versionMapper.selectById(verId)).thenReturn(ver);
+        when(versionMapper.selectOne(any())).thenReturn(ver);
         PromptRuntimeConfig cfgByCode = service.getPublishedByCode("order_tpl", "tenant-a");
         assertEquals(3, cfgByCode.versionNo());
 
@@ -175,8 +175,6 @@ class PromptServiceImplTest {
         assertEquals("分析{{topic}}", renderByCode.renderedUserPrompt());
         assertEquals(List.of("topic"), renderByCode.missingVariables());
 
-        when(versionMapper.selectOne(any())).thenReturn(ver);
-        when(templateMapper.selectById(tplId)).thenReturn(tpl);
         PromptRenderResult renderByVer = service.render(
                 new PromptRenderRequest("tenant-a", null, verId, Map.of("role", "专家", "topic", "财报")));
         assertEquals("你是专家", renderByVer.renderedSystemPrompt());
