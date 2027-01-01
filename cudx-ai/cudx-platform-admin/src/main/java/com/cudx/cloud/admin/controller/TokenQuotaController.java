@@ -7,7 +7,6 @@ import com.cudx.cloud.api.admin.enums.AiUsageScene;
 import com.cudx.cloud.api.admin.enums.QuotaScopeType;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.admin.enums.QuotaPeriodType;
 import com.cudx.cloud.common.enums.EnableStatus;
@@ -58,7 +57,7 @@ public class TokenQuotaController {
             throw BusinessException.of(PlatformAdminErrorCode.SESSION_INVALID);
         }
         return R.ok(quotaService.getMyQuota(
-                ctx.tenantId(),
+                UserContextHolder.requireTenantId(),
                 ctx.userId(),
                 ctx.activeOrgUuid(),
                 ctx.roles() != null ? new ArrayList<>(ctx.roles()) : java.util.List.of()
@@ -111,7 +110,7 @@ public class TokenQuotaController {
         int pageNum = param.pageNum() != null ? param.pageNum() : 1;
         int pageSize = param.pageSize() != null ? param.pageSize() : 20;
         return R.ok(quotaService.pagePolicies(
-                resolveTenantId(),
+                UserContextHolder.requireTenantId(),
                 new TokenQuotaService.QuotaPolicyQuery(
                         param.scopeType(), param.keyword(), param.status(), pageNum, pageSize)
         ));
@@ -123,9 +122,9 @@ public class TokenQuotaController {
     @RequirePermission("ai:quota:manage")
     @PostMapping("/policies")
     public R<AiTokenQuotaPolicyEntity> createPolicy(@RequestBody TokenQuotaService.QuotaPolicySaveRequest req) {
-        UserContext ctx = UserContextHolder.get();
-        String operator = ctx != null && ctx.username() != null ? ctx.username() : "system";
-        return R.ok(quotaService.createPolicy(resolveTenantId(), operator, req));
+        UserContext ctx = UserContextHolder.requireUser();
+        String operator = ctx.username() != null ? ctx.username() : "system";
+        return R.ok(quotaService.createPolicy(UserContextHolder.requireTenantId(), operator, req));
     }
 
     /**
@@ -137,7 +136,7 @@ public class TokenQuotaController {
             @PathVariable UUID id,
             @RequestBody TokenQuotaService.QuotaPolicySaveRequest req
     ) {
-        return R.ok(quotaService.updatePolicy(resolveTenantId(), id, req));
+        return R.ok(quotaService.updatePolicy(UserContextHolder.requireTenantId(), id, req));
     }
 
     /**
@@ -147,7 +146,7 @@ public class TokenQuotaController {
     @PutMapping("/policies/{id}/status")
     public R<Void> toggleStatus(@PathVariable UUID id, @RequestBody Map<String, String> body) {
         quotaService.togglePolicyStatus(
-                resolveTenantId(), id, body != null ? body.get("status") : EnableStatus.ACTIVE.name());
+                UserContextHolder.requireTenantId(), id, body != null ? body.get("status") : EnableStatus.ACTIVE.name());
         return R.ok();
     }
 
@@ -157,7 +156,7 @@ public class TokenQuotaController {
     @RequirePermission("ai:quota:manage")
     @DeleteMapping("/policies/{id}")
     public R<Void> deletePolicy(@PathVariable UUID id) {
-        quotaService.deletePolicy(resolveTenantId(), id);
+        quotaService.deletePolicy(UserContextHolder.requireTenantId(), id);
         return R.ok();
     }
 
@@ -172,7 +171,7 @@ public class TokenQuotaController {
         String periodType = param.periodType() != null && !param.periodType().isBlank()
                 ? param.periodType() : QuotaPeriodType.DAILY.name();
         return R.ok(quotaService.pageLedger(
-                resolveTenantId(),
+                UserContextHolder.requireTenantId(),
                 new TokenQuotaService.UsageLedgerQuery(
                         param.usageScene(), periodType, param.periodKey(), param.keyword(), pageNum, pageSize)
         ));
@@ -187,22 +186,10 @@ public class TokenQuotaController {
         int pageNum = param.pageNum() != null ? param.pageNum() : 1;
         int pageSize = param.pageSize() != null ? param.pageSize() : 20;
         return R.ok(quotaService.pageUsageLogs(
-                resolveTenantId(),
+                UserContextHolder.requireTenantId(),
                 new TokenQuotaService.UsageLogQuery(
                         param.usageScene(), param.costOrgId(), param.username(), param.modelName(),
                         param.startTime(), param.endTime(), pageNum, pageSize)
         ));
-    }
-
-    /**
-     * 解析当前请求所属租户 ID，缺失时回退为默认租户。
-     *
-     * @return 租户 ID
-     */
-    private String resolveTenantId() {
-        UserContext ctx = UserContextHolder.get();
-        return (ctx != null && ctx.tenantId() != null && !ctx.tenantId().isBlank())
-                ? ctx.tenantId().trim()
-                : TenantConstants.DEFAULT_TENANT;
     }
 }
