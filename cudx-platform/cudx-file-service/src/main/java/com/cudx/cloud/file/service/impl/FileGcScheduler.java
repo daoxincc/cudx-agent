@@ -13,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
@@ -56,7 +57,9 @@ public class FileGcScheduler {
         this.minioClient = minioClient;
         this.fileObjectMapper = fileObjectMapper;
         this.gcTaskMapper = gcTaskMapper;
-        this.transactionTemplate = transactionTemplate;
+        // 提交回调期间原事务资源仍绑定在线程上，认领、执行及失败补偿必须分别独立提交。
+        this.transactionTemplate = new TransactionTemplate(transactionTemplate.getTransactionManager(), transactionTemplate);
+        this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -153,7 +156,7 @@ public class FileGcScheduler {
                 log.debug("已通过延迟 GC 任务清理物理对象：id={}，key={}", task.getId(), task.getObjectKey());
             }
         } catch (Exception ex) {
-            markTaskRetryOrFailed(task, ex.getMessage());
+            transactionTemplate.executeWithoutResult(status -> markTaskRetryOrFailed(task, ex.getMessage()));
             log.warn("对象存储 GC 任务执行失败，已安排退避重试：id={}，key={}，err={}",
                     task.getId(), task.getObjectKey(), ex.getMessage());
         }

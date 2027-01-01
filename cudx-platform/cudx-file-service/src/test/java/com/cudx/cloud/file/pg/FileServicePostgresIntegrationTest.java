@@ -13,7 +13,7 @@ import com.cudx.cloud.file.entity.FileObjectEntity;
 import com.cudx.cloud.file.enums.FileGcTaskStatus;
 import com.cudx.cloud.file.mapper.FileGcTaskMapper;
 import com.cudx.cloud.file.service.impl.FileGcScheduler;
-import com.cudx.cloud.file.mapper.FileBizRelationMapper;
+import com.cudx.cloud.file.service.FileStorageService;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import com.cudx.cloud.file.service.impl.FileStorageServiceImpl;
 import io.minio.MinioClient;
@@ -28,8 +28,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -51,17 +51,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 文件存储服务真实 PostgreSQL 18 集成测试：
- * 1. 验证 {@link FileStorageServiceImpl#pageFiles(FilePageQuery)} 在双租户 + 双组织（{@code ORG} / {@code SELF}）下的真实 SQL 过滤；
+ * 1. 验证 {@link FileStorageServiceImpl#pageFiles(FileQuery)} 在双租户 + 双组织（{@code ORG} / {@code SELF}）下的真实 SQL 过滤；
  * 2. 验证公开端点访问 {@code PRIVATE} 文件必须拒绝，以及跨租户访问文件元数据必须拦截。
  */
 @ExtendWith(FilePostgresEnvAvailableCondition.class)
-@Import(FileGcScheduler.class)
+@Import({FileGcScheduler.class, FileStorageServiceImpl.class, MinioProperties.class})
 @SpringBootTest(
         classes = FilePgTestApplication.class,
         properties = {
@@ -72,8 +72,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 )
 class FileServicePostgresIntegrationTest {
 
-    private static final String TENANT_A = "tc_file_pg_a";
-    private static final String TENANT_B = "tc_file_pg_b";
+    private final String tenantA = "file-a-" + UUID.randomUUID();
+    private final String tenantB = "file-b-" + UUID.randomUUID();
 
     private static final String EXTERNAL_URL = System.getProperty("cudx.pg.test.url", "");
     private static final String EXTERNAL_USER = System.getProperty("cudx.pg.test.username", "cudx");
@@ -84,8 +84,8 @@ class FileServicePostgresIntegrationTest {
     @Autowired
     private FileObjectMapper fileObjectMapper;
 
-    @Autowired
-    private FileBizRelationMapper fileBizRelationMapper;
+    @MockitoBean(name = "minioPresignClient")
+    private MinioClient presignClient;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -104,7 +104,8 @@ class FileServicePostgresIntegrationTest {
 
     private final UUID taskId = UuidV7Util.nextId();
 
-    private FileStorageServiceImpl fileStorageService;
+    @Autowired
+    private FileStorageService fileStorageService;
 
     static boolean isDatabaseAvailable() {
         if (!EXTERNAL_URL.isBlank()) {
@@ -213,14 +214,7 @@ class FileServicePostgresIntegrationTest {
     @BeforeEach
     void setUp() {
         UserContextHolder.clear();
-        cleanTestData();
-        fileStorageService = new FileStorageServiceImpl(
-                mock(MinioClient.class),
-                mock(MinioClient.class),
-                new MinioProperties(),
-                fileObjectMapper,
-                fileBizRelationMapper
-        );
+        assertTrue(AopUtils.isAopProxy(fileStorageService));
     }
 
     @AfterEach
@@ -235,15 +229,15 @@ class FileServicePostgresIntegrationTest {
         UUID orgA = UuidV7Util.nextId();
         UUID orgB = UuidV7Util.nextId();
 
-        UUID fOrgAAlice = insertFile(TENANT_A, orgA, "u-alice", "PRIVATE", false);
-        UUID fOrgABob = insertFile(TENANT_A, orgA, "u-bob", "PRIVATE", false);
-        insertFile(TENANT_A, orgA, "u-alice", "PRIVATE", true); // 软删文件不应出现
-        insertFile(TENANT_A, orgB, "u-charlie", "PRIVATE", false);
-        insertFile(TENANT_B, orgA, "u-alice", "PRIVATE", false);
+        UUID fOrgAAlice = insertFile(tenantA, orgA, "u-alice", false);
+        UUID fOrgABob = insertFile(tenantA, orgA, "u-bob", false);
+        insertFile(tenantA, orgA, "u-alice", true); // 软删文件不应出现
+        insertFile(tenantA, orgB, "u-charlie", false);
+        insertFile(tenantB, orgA, "u-alice", false);
 
         // ORG 范围管理员（仅可见 orgA）：看到租户 A + orgA 未删除的 2 条
         UserContextHolder.set(new UserContext(
-                "u-mgr-a", "mgr_a", TENANT_A,
+                "u-mgr-a", "mgr_a", tenantA,
                 Set.of("ORG_ADMIN"), Set.of("file:object:list"), false,
                 orgA.toString(), "ORG_A", DataScopeType.ORG, Set.of(orgA.toString())
         ));
@@ -258,7 +252,7 @@ class FileServicePostgresIntegrationTest {
 
         // SELF 用户 alice（激活 orgA）：只看到本人上传的 1 条
         UserContextHolder.set(new UserContext(
-                "u-alice", "alice", TENANT_A,
+                "u-alice", "alice", tenantA,
                 Set.of("USER"), Set.of("file:object:list"), false,
                 orgA.toString(), "ORG_A", DataScopeType.SELF, Set.of(orgA.toString())
         ));
@@ -271,7 +265,7 @@ class FileServicePostgresIntegrationTest {
     @DisplayName("真实 DB：公开下载接口拒绝 PRIVATE 文件，跨租户查询文件详情必须拦截")
     void publicEndpointBlocksPrivateFileAndCrossTenantAccessDenied() {
         UUID orgA = UuidV7Util.nextId();
-        UUID privateFileId = insertFile(TENANT_A, orgA, "u-alice", "PRIVATE", false);
+        UUID privateFileId = insertFile(tenantA, orgA, "u-alice", false);
 
         // 公开端点访问 PRIVATE 文件必须返回 404（同时防止存在性探测）
         BusinessException pubEx = assertThrows(BusinessException.class,
@@ -280,7 +274,7 @@ class FileServicePostgresIntegrationTest {
 
         // 租户 B 管理员尝试获取租户 A 文件元数据必须被拒绝（404）
         UserContextHolder.set(new UserContext(
-                "u-admin-b", "admin_b", TENANT_B,
+                "u-admin-b", "admin_b", tenantB,
                 Set.of("ADMIN"), Set.of("file:object:read"), true,
                 null, null, DataScopeType.ALL, Set.of()
         ));
@@ -289,7 +283,15 @@ class FileServicePostgresIntegrationTest {
         assertEquals(404, crossTenantEx.getCode());
     }
 
-    private UUID insertFile(String tenantId, UUID orgId, String uploaderId, String accessLevel, boolean deleted) {
+    /**
+     * 创建私有文件。
+     * @param tenantId 租户编号
+     * @param orgId 组织编号
+     * @param uploaderId 上传者
+     * @param deleted 删除标记
+     * @return 文件编号
+     */
+    private UUID insertFile(String tenantId, UUID orgId, String uploaderId, boolean deleted) {
         UUID id = UuidV7Util.nextId();
         FileObjectEntity e = new FileObjectEntity();
         e.setId(id);
@@ -303,7 +305,7 @@ class FileServicePostgresIntegrationTest {
         e.setSizeBytes(128L);
         e.setSha256("sha-" + id);
         e.setBizType("GENERAL");
-        e.setAccessLevel(accessLevel);
+        e.setAccessLevel("PRIVATE");
         e.setUploadStatus("READY");
         e.setUploaderId(uploaderId);
         e.setUploaderName(uploaderId);
@@ -314,10 +316,11 @@ class FileServicePostgresIntegrationTest {
         return id;
     }
 
+    /** 仅清理本用例创建的数据。 */
     private void cleanTestData() {
-        jdbcTemplate.update("DELETE FROM file_storage.file_gc_task WHERE id = ?", taskId);
-        jdbcTemplate.update("DELETE FROM file_storage.file_biz_relation WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
-        jdbcTemplate.update("DELETE FROM file_storage.file_object WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+        jdbcTemplate.update("DELETE FROM file_storage.file_gc_task WHERE id = ? OR object_key LIKE ?", taskId, "it/" + tenantA + "/%");
+        jdbcTemplate.update("DELETE FROM file_storage.file_biz_relation WHERE tenant_id IN (?, ?)", tenantA, tenantB);
+        jdbcTemplate.update("DELETE FROM file_storage.file_object WHERE tenant_id IN (?, ?)", tenantA, tenantB);
     }
 
     /**
@@ -332,20 +335,30 @@ class FileServicePostgresIntegrationTest {
                 """, taskId, taskId.toString(), retries);
     }
 
-    /** 模拟文件删除提交回调，在独立事务中确认完成状态并避免重复删除。 */
+    /** 从真实删除入口验证物理删除前已提交认领，完成后重复回调不再删除。 */
     @Test
     void gcAfterCommitPersistsCompletion() throws Exception {
-        transactions.executeWithoutResult(status -> {
-            enqueue(0);
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    scheduler.tryExecuteImmediately(taskId);
-                }
-            });
-        });
-        assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(taskId).getStatus());
-        scheduler.tryExecuteImmediately(taskId);
+        UUID id = insertFile(tenantA, UuidV7Util.nextId(), "u-alice", false);
+        String key = fileObjectMapper.selectById(id).getObjectKey();
+        UserContextHolder.set(new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), true,
+                null, null, DataScopeType.ALL, Set.of()));
+        TransactionTemplate observer = new TransactionTemplate(transactions.getTransactionManager());
+        observer.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        // 独立连接在远程删除前必须能看到已提交的认领。
+        doAnswer(call -> {
+            RemoveObjectArgs args = call.getArgument(0);
+            assertEquals(key, args.object());
+            String state = observer.execute(status -> jdbcTemplate.queryForObject(
+                    "SELECT status FROM file_storage.file_gc_task WHERE object_key = ?", String.class, key));
+            assertEquals(FileGcTaskStatus.PROCESSING.name(), state);
+            return null;
+        }).when(storage).removeObject(any(RemoveObjectArgs.class));
+
+        fileStorageService.deleteFile(id);
+        UUID gcId = jdbcTemplate.queryForObject("SELECT id FROM file_storage.file_gc_task WHERE object_key = ?",
+                UUID.class, key);
+        assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(gcId).getStatus());
+        scheduler.tryExecuteImmediately(gcId);
         verify(storage).removeObject(any(RemoveObjectArgs.class));
     }
 
@@ -393,13 +406,30 @@ class FileServicePostgresIntegrationTest {
     /** 任务执行前出现新引用时只结束任务，保留物理文件。 */
     @Test
     void gcKeepsReferencedObject() {
-        var id = insertFile(TENANT_A, UuidV7Util.nextId(), "u-alice", "PRIVATE", false);
+        var id = insertFile(tenantA, UuidV7Util.nextId(), "u-alice", false);
         var file = fileObjectMapper.selectById(id);
         enqueue(0);
         jdbcTemplate.update("UPDATE file_storage.file_gc_task SET bucket_name = ?, object_key = ? WHERE id = ?",
                 file.getBucketName(), file.getObjectKey(), taskId);
         scheduler.tryExecuteImmediately(taskId);
         assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(taskId).getStatus());
+        verifyNoInteractions(storage);
+    }
+
+    /** 删除事务回滚时保留文件且不得触发物理回收。 */
+    @Test
+    void rollbackDoesNotStartGc() {
+        UUID id = insertFile(tenantA, UuidV7Util.nextId(), "u-alice", false);
+        UserContextHolder.set(new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), true,
+                null, null, DataScopeType.ALL, Set.of()));
+        transactions.executeWithoutResult(status -> {
+            fileStorageService.deleteFile(id);
+            status.setRollbackOnly();
+        });
+        assertEquals(id, fileStorageService.getFile(id).id());
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM file_storage.file_gc_task WHERE object_key = ?", Integer.class,
+                fileObjectMapper.selectById(id).getObjectKey()));
         verifyNoInteractions(storage);
     }
 }
