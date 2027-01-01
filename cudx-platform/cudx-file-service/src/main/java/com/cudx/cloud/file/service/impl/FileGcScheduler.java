@@ -84,6 +84,8 @@ public class FileGcScheduler {
             int updated = gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
                     .eq(FileGcTaskEntity::getId, taskId)
                     .eq(FileGcTaskEntity::getStatus, FileGcTaskStatus.PENDING.name())
+                    // 重复提交回调必须遵守与定时扫描相同的数据库退避时间。
+                    .apply("next_retry_at <= CURRENT_TIMESTAMP")
                     .set(FileGcTaskEntity::getStatus, FileGcTaskStatus.PROCESSING.name())
                     .set(FileGcTaskEntity::getLeaseOwner, instanceOwner)
                     .set(FileGcTaskEntity::getLeaseUntil, now.plusSeconds(LEASE_SECONDS))

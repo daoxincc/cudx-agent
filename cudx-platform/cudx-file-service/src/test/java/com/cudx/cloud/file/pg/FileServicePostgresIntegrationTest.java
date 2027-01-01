@@ -10,10 +10,14 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.file.config.MinioProperties;
 import com.cudx.cloud.file.dto.FileQuery;
 import com.cudx.cloud.file.entity.FileObjectEntity;
+import com.cudx.cloud.file.enums.FileGcTaskStatus;
+import com.cudx.cloud.file.mapper.FileGcTaskMapper;
+import com.cudx.cloud.file.service.impl.FileGcScheduler;
 import com.cudx.cloud.file.mapper.FileBizRelationMapper;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import com.cudx.cloud.file.service.impl.FileStorageServiceImpl;
 import io.minio.MinioClient;
+import io.minio.RemoveObjectArgs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -21,7 +25,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
@@ -38,7 +47,13 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 文件存储服务真实 PostgreSQL 18 集成测试：
@@ -46,6 +61,7 @@ import static org.mockito.Mockito.mock;
  * 2. 验证公开端点访问 {@code PRIVATE} 文件必须拒绝，以及跨租户访问文件元数据必须拦截。
  */
 @ExtendWith(FilePostgresEnvAvailableCondition.class)
+@Import(FileGcScheduler.class)
 @SpringBootTest(
         classes = FilePgTestApplication.class,
         properties = {
@@ -73,6 +89,20 @@ class FileServicePostgresIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private FileGcScheduler scheduler;
+
+    @Autowired
+    private FileGcTaskMapper tasks;
+
+    @Autowired
+    private TransactionTemplate transactions;
+
+    @MockitoBean(name = "minioClient")
+    private MinioClient storage;
+
+    private final UUID taskId = UuidV7Util.nextId();
 
     private FileStorageServiceImpl fileStorageService;
 
@@ -121,6 +151,19 @@ class FileServicePostgresIntegrationTest {
         String ddl = """
                 CREATE SCHEMA IF NOT EXISTS file_storage;
 
+                CREATE TABLE IF NOT EXISTS file_storage.file_gc_task (
+                    id UUID PRIMARY KEY DEFAULT uuidv7(),
+                    bucket_name VARCHAR(128) NOT NULL,
+                    object_key VARCHAR(512) NOT NULL,
+                    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+                    retry_count INT NOT NULL DEFAULT 0,
+                    next_retry_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    lease_owner VARCHAR(128),
+                    lease_until TIMESTAMPTZ,
+                    last_error TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
                 CREATE TABLE IF NOT EXISTS file_storage.file_object (
                     id             UUID         PRIMARY KEY DEFAULT uuidv7(),
                     tenant_id      VARCHAR(64)  NOT NULL DEFAULT 'default',
@@ -272,7 +315,91 @@ class FileServicePostgresIntegrationTest {
     }
 
     private void cleanTestData() {
+        jdbcTemplate.update("DELETE FROM file_storage.file_gc_task WHERE id = ?", taskId);
         jdbcTemplate.update("DELETE FROM file_storage.file_biz_relation WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
         jdbcTemplate.update("DELETE FROM file_storage.file_object WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+    }
+
+    /**
+     * 创建仅供当前测试使用的回收任务。
+     *
+     * @param retries 已重试次数
+     */
+    private void enqueue(int retries) {
+        jdbcTemplate.update("""
+                INSERT INTO file_storage.file_gc_task (id, bucket_name, object_key, retry_count)
+                VALUES (?, 'gc-test', ?, ?)
+                """, taskId, taskId.toString(), retries);
+    }
+
+    /** 模拟文件删除提交回调，在独立事务中确认完成状态并避免重复删除。 */
+    @Test
+    void gcAfterCommitPersistsCompletion() throws Exception {
+        transactions.executeWithoutResult(status -> {
+            enqueue(0);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    scheduler.tryExecuteImmediately(taskId);
+                }
+            });
+        });
+        assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(taskId).getStatus());
+        scheduler.tryExecuteImmediately(taskId);
+        verify(storage).removeObject(any(RemoveObjectArgs.class));
+    }
+
+    /** 首次失败进入退避，重复回调不能绕过下次重试时间。 */
+    @Test
+    void gcHonorsBackoff() throws Exception {
+        enqueue(0);
+        doThrow(new IllegalStateException("模拟删除失败")).when(storage).removeObject(any(RemoveObjectArgs.class));
+        var before = OffsetDateTime.now();
+        scheduler.tryExecuteImmediately(taskId);
+        scheduler.tryExecuteImmediately(taskId);
+        var task = tasks.selectById(taskId);
+        assertEquals(FileGcTaskStatus.PENDING.name(), task.getStatus());
+        assertEquals(1, task.getRetryCount());
+        assertTrue(task.getNextRetryAt().isAfter(before));
+        assertNull(task.getLeaseUntil());
+        verify(storage).removeObject(any(RemoveObjectArgs.class));
+    }
+
+    /** 超过重试上限后任务进入终态并释放租约。 */
+    @Test
+    void gcStopsAfterLastAttempt() throws Exception {
+        enqueue(7);
+        doThrow(new IllegalStateException("模拟删除失败")).when(storage).removeObject(any(RemoveObjectArgs.class));
+        scheduler.tryExecuteImmediately(taskId);
+        var task = tasks.selectById(taskId);
+        assertEquals(FileGcTaskStatus.FAILED.name(), task.getStatus());
+        assertEquals(8, task.getRetryCount());
+        assertNull(task.getLeaseUntil());
+    }
+
+    /** 已被其他工作节点认领的任务不得再次执行。 */
+    @Test
+    void gcSkipsOwnedTask() {
+        enqueue(0);
+        jdbcTemplate.update("""
+                UPDATE file_storage.file_gc_task SET status = 'PROCESSING', lease_owner = 'other',
+                lease_until = now() + interval '1 minute' WHERE id = ?
+                """, taskId);
+        scheduler.tryExecuteImmediately(taskId);
+        assertEquals("other", tasks.selectById(taskId).getLeaseOwner());
+        verifyNoInteractions(storage);
+    }
+
+    /** 任务执行前出现新引用时只结束任务，保留物理文件。 */
+    @Test
+    void gcKeepsReferencedObject() {
+        var id = insertFile(TENANT_A, UuidV7Util.nextId(), "u-alice", "PRIVATE", false);
+        var file = fileObjectMapper.selectById(id);
+        enqueue(0);
+        jdbcTemplate.update("UPDATE file_storage.file_gc_task SET bucket_name = ?, object_key = ? WHERE id = ?",
+                file.getBucketName(), file.getObjectKey(), taskId);
+        scheduler.tryExecuteImmediately(taskId);
+        assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(taskId).getStatus());
+        verifyNoInteractions(storage);
     }
 }
