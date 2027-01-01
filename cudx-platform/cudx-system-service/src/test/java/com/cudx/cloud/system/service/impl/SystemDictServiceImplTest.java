@@ -24,23 +24,27 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -65,6 +69,8 @@ class SystemDictServiceImplTest {
     private SysDictItemMapper dictItemMapper;
     @Mock
     private ObjectProvider<StringRedisTemplate> redisProvider;
+    @Mock
+    private ObjectProvider<StringRedisTemplate> peerProvider;
     @Mock
     private StringRedisTemplate redisTemplate;
     @Mock
@@ -206,7 +212,7 @@ class SystemDictServiceImplTest {
         verify(valueOps).get("cudx:dict:ver:default:status");
         var key = ArgumentCaptor.forClass(String.class);
         var json = ArgumentCaptor.forClass(String.class);
-        verify(valueOps).set(key.capture(), json.capture(), any(java.time.Duration.class));
+        verify(valueOps).set(key.capture(), json.capture(), eq(Duration.ofHours(24)));
         assertTrue(key.getValue().startsWith("cudx:dict:default:"));
         assertTrue(key.getValue().endsWith(":status:vv-init-1"));
 
@@ -263,7 +269,7 @@ class SystemDictServiceImplTest {
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
         doThrow(new IllegalStateException("更新失败"))
                 .doThrow(new IllegalStateException("首次重试失败"))
-                .doNothing().when(valueOps).set(eq(versionKey), anyString());
+                .doNothing().when(valueOps).set(eq(versionKey), anyString(), eq(Duration.ofHours(24)));
 
         service.deleteItem(removed.getId());
         verify(redisTemplate).delete(versionKey);
@@ -275,12 +281,68 @@ class SystemDictServiceImplTest {
         service.retryPendingVersionRefreshes();
         service.retryPendingVersionRefreshes();
         var versions = ArgumentCaptor.forClass(String.class);
-        verify(valueOps, times(3)).set(eq(versionKey), versions.capture());
+        verify(valueOps, times(3)).set(eq(versionKey), versions.capture(), eq(Duration.ofHours(24)));
         String current = versions.getValue();
         when(valueOps.get(versionKey)).thenReturn(current);
         when(valueOps.get(org.mockito.ArgumentMatchers.endsWith(":status:v" + current))).thenReturn("[]");
         assertTrue(service.listActiveItems("default", "status").isEmpty());
         verify(valueOps).get(versionKey);
         verify(dictItemMapper).selectList(any());
+    }
+
+    /** 两个独立服务实例通过共享存储感知删除与全量刷新，所有版本键均须限时保留。 */
+    @Test
+    @EnabledIfSystemProperty(named = "cudx.redis.test.port", matches = "[1-9][0-9]{0,4}")
+    void sharedVersionsExpireAndInvalidatePeer() {
+        String tenant = UUID.randomUUID().toString();
+        UserContextHolder.set(new UserContext("u-1", "admin", tenant, Set.of("ADMIN"), Set.of("*"),
+                true, UUID.randomUUID().toString(), "ORG1", DataScopeType.ALL, Set.of()));
+        int port = Integer.parseInt(System.getProperty("cudx.redis.test.port"));
+        var first = new LettuceConnectionFactory("127.0.0.1", port);
+        var second = new LettuceConnectionFactory("127.0.0.1", port);
+        first.afterPropertiesSet();
+        second.afterPropertiesSet();
+        var store = new StringRedisTemplate(first);
+        String key = "cudx:dict:ver:" + tenant + ":status";
+        try {
+            when(redisProvider.getIfAvailable()).thenReturn(store);
+            var peerStore = new StringRedisTemplate(second);
+            when(peerProvider.getIfAvailable()).thenReturn(peerStore);
+            var peer = new SystemDictServiceImpl(dictTypeMapper, dictItemMapper, peerProvider, objectMapper);
+            var type = buildType(UUID.randomUUID(), "status", false);
+            var old = buildItem(UUID.randomUUID(), "status", "old");
+            type.setTenantId(tenant);
+            old.setTenantId(tenant);
+            when(dictTypeMapper.selectOne(any())).thenReturn(type);
+            var updated = buildItem(UUID.randomUUID(), "status", "updated");
+            updated.setTenantId(tenant);
+            when(dictItemMapper.selectList(any())).thenReturn(List.of(old)).thenReturn(List.of()).thenReturn(List.of(updated));
+            when(dictItemMapper.selectById(old.getId())).thenReturn(old);
+            when(dictTypeMapper.selectList(any())).thenReturn(List.of(type));
+
+            assertEquals("old", peer.listActiveItems(tenant, "status").getFirst().value());
+            String initial = store.opsForValue().get(key);
+            assertTrue(store.getExpire(key) > 0, "初始化版本必须设置有效期");
+            assertEquals("old", service.listActiveItems(tenant, "status").getFirst().value());
+            verify(dictItemMapper).selectList(any());
+
+            service.deleteItem(old.getId());
+            String changed = store.opsForValue().get(key);
+            assertNotEquals(initial, changed);
+            assertTrue(store.getExpire(key) > 0, "删除后轮换的版本必须设置有效期");
+            assertTrue(peer.listActiveItems(tenant, "status").isEmpty());
+            assertEquals(1, service.refreshCache());
+            assertNotEquals(changed, store.opsForValue().get(key));
+            assertTrue(store.getExpire(key) > 0, "全量刷新后的版本必须设置有效期");
+            assertEquals("updated", peer.listActiveItems(tenant, "status").getFirst().value());
+            verify(dictItemMapper, times(3)).selectList(any());
+        } finally {
+            store.delete(key);
+            try (var cursor = store.scan(ScanOptions.scanOptions().match("cudx:dict:" + tenant + ":*").build())) {
+                cursor.forEachRemaining(store::delete);
+            }
+            first.destroy();
+            second.destroy();
+        }
     }
 }

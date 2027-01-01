@@ -432,7 +432,7 @@ public class SystemDictServiceImpl implements SystemDictService {
             String verToken = UuidV7Util.nextId().toString();
             if (redis != null) {
                 try {
-                    redis.opsForValue().set(versionKey(tenantId, type.getDictCode()), verToken);
+                    redis.opsForValue().set(versionKey(tenantId, type.getDictCode()), verToken, CACHE_TTL);
                 } catch (Exception ex) {
                     log.warn("刷新全量缓存时重置字典版本令牌失败: dictCode={}, reason={}", type.getDictCode(), ex.getMessage());
                 }
@@ -617,7 +617,7 @@ public class SystemDictServiceImpl implements SystemDictService {
             String dictCode = composite.substring(sep + 1);
             try {
                 String newToken = UuidV7Util.nextId().toString();
-                redis.opsForValue().set(versionKey(tenantId, dictCode), newToken);
+                redis.opsForValue().set(versionKey(tenantId, dictCode), newToken, CACHE_TTL);
                 pendingVersionRefresh.remove(composite);
                 localBypassUntilMs.remove(composite);
                 log.info("字典缓存版本令牌补偿刷新成功: tenantId={}, dictCode={}", tenantId, dictCode);
@@ -668,7 +668,7 @@ public class SystemDictServiceImpl implements SystemDictService {
             }
             // 版本键缺失（首次访问或 Redis 重启/淘汰）：以不可复用的全新 UUIDv7 原子 SETNX 初始化，绝不回滚复用到旧缓存
             String fresh = UuidV7Util.nextId().toString();
-            Boolean created = redis.opsForValue().setIfAbsent(vKey, fresh);
+            Boolean created = redis.opsForValue().setIfAbsent(vKey, fresh, CACHE_TTL);
             if (Boolean.TRUE.equals(created)) {
                 return fresh;
             }
@@ -768,7 +768,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         try {
             // 切换为全新不可复用 UUIDv7 版本令牌，彻底隔离提交前启动的并发慢读回填
             String newToken = UuidV7Util.nextId().toString();
-            redis.opsForValue().set(versionKey(tenantId, dictCode), newToken);
+            redis.opsForValue().set(versionKey(tenantId, dictCode), newToken, CACHE_TTL);
             pendingVersionRefresh.remove(composite);
             localBypassUntilMs.remove(composite);
         } catch (Exception ex) {
