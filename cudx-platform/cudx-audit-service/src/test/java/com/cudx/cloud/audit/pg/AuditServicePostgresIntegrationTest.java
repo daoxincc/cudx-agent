@@ -23,7 +23,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import com.cudx.cloud.audit.service.AuditPolicyService;
+import com.cudx.cloud.audit.service.AuditPolicyService.UpdatePolicyCommand;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
@@ -42,6 +47,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -50,6 +56,7 @@ import static org.mockito.Mockito.mock;
  * 以及 {@link AuditServiceImpl#queryAgentTraces(AuditAgentTraceQuery)} 在双租户与 {@code SELF}/{@code ALL} 下的真实 SQL 隔离。
  */
 @ExtendWith(AuditPostgresEnvAvailableCondition.class)
+@Import(AuditPolicyService.class)
 @SpringBootTest(
         classes = AuditPgTestApplication.class,
         properties = {
@@ -83,6 +90,14 @@ class AuditServicePostgresIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private AuditPolicyService policies;
+
+    @Autowired
+    private TransactionTemplate transactions;
+
+    private final String policyTenant = "it_policy_" + UuidV7Util.nextId();
 
     private AuditServiceImpl auditService;
 
@@ -130,6 +145,20 @@ class AuditServicePostgresIntegrationTest {
     private static void ensureTablesInitialized(String url, String username, String password) {
         String ddl = """
                 CREATE SCHEMA IF NOT EXISTS audit_center;
+                CREATE TABLE IF NOT EXISTS audit_center.audit_policy_config (
+                    id                            UUID         PRIMARY KEY DEFAULT uuidv7(),
+                    tenant_id                     VARCHAR(64)  NOT NULL UNIQUE,
+                    session_token_spike_threshold BIGINT       NOT NULL DEFAULT 50000,
+                    tool_failure_window_minutes   INT          NOT NULL DEFAULT 10,
+                    tool_failure_threshold        BIGINT       NOT NULL DEFAULT 5,
+                    guardrail_window_minutes      INT          NOT NULL DEFAULT 10,
+                    guardrail_threshold           BIGINT       NOT NULL DEFAULT 3,
+                    login_failure_window_minutes  INT          NOT NULL DEFAULT 5,
+                    login_failure_threshold       BIGINT       NOT NULL DEFAULT 5,
+                    hot_retention_days            INT          NOT NULL DEFAULT 90,
+                    updated_by                    VARCHAR(128) NOT NULL DEFAULT 'system',
+                    updated_at                    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
 
                 CREATE TABLE IF NOT EXISTS audit_center.audit_agent_trace (
                     id               UUID           PRIMARY KEY DEFAULT uuidv7(),
@@ -284,6 +313,54 @@ class AuditServicePostgresIntegrationTest {
     }
 
     private void cleanTestData() {
+        jdbcTemplate.update("DELETE FROM audit_center.audit_policy_config WHERE tenant_id = ?", policyTenant);
         jdbcTemplate.update("DELETE FROM audit_center.audit_agent_trace WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+    }
+
+    /** 事务内可见自身更新，回滚后读取仍为最近一次已提交策略。 */
+    @Test
+    void policyRollbackKeepsCommittedValues() {
+        assertTrue(AopUtils.isAopProxy(policies));
+        policies.savePolicy(policyTenant, retention(45), "alice");
+        assertEquals(45, policies.getEffectivePolicy(policyTenant).hotRetentionDays());
+        transactions.executeWithoutResult(status -> {
+            policies.savePolicy(policyTenant, retention(60), "bob");
+            assertEquals(60, policies.getEffectivePolicy(policyTenant).hotRetentionDays());
+            status.setRollbackOnly();
+        });
+        assertEquals(45, jdbcTemplate.queryForObject(
+                "SELECT hot_retention_days FROM audit_center.audit_policy_config WHERE tenant_id = ?",
+                Integer.class, policyTenant));
+        assertEquals(45, policies.getEffectivePolicy(policyTenant).hotRetentionDays());
+    }
+
+    /** 首次保存和更新均应在提交后替换旧策略，且不影响其他租户。 */
+    @Test
+    void policyLimitsAndTenantIsolation() {
+        var defaults = policies.getEffectivePolicy(policyTenant);
+        var high = new UpdatePolicyCommand(Long.MAX_VALUE, 0, 1001L, 1441, 0L, 0, 1001L, 3651);
+        policies.savePolicy(" " + policyTenant + " ", high, "alice");
+        var saved = policies.getEffectivePolicy(policyTenant);
+        assertEquals(10000000L, saved.sessionTokenSpikeThreshold());
+        assertEquals(1, saved.toolFailureWindowMinutes());
+        assertEquals(1000L, saved.toolFailureThreshold());
+        assertEquals(1440, saved.guardrailWindowMinutes());
+        assertEquals(1L, saved.guardrailThreshold());
+        assertEquals(1, saved.loginFailureWindowMinutes());
+        assertEquals(1000L, saved.loginFailureThreshold());
+        assertEquals(3650, saved.hotRetentionDays());
+        policies.savePolicy(policyTenant, retention(1), "bob");
+        assertEquals(7, policies.getEffectivePolicy(policyTenant).hotRetentionDays());
+        assertEquals(defaults, policies.getEffectivePolicy(policyTenant + "_other"));
+    }
+
+    /**
+     * 构造仅指定热数据留存天数的更新命令。
+     *
+     * @param days 留存天数
+     * @return 其余参数采用默认值的策略命令
+     */
+    private UpdatePolicyCommand retention(int days) {
+        return new UpdatePolicyCommand(null, null, null, null, null, null, null, days);
     }
 }

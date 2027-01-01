@@ -10,6 +10,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
@@ -122,14 +124,22 @@ public class AuditPolicyService {
      */
     public PolicySnapshot getEffectivePolicy(String tenantId) {
         String key = normalizeTenant(tenantId);
+        // 事务内读取自己的写入，不能将未提交的数据发布到进程共享缓存。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            return loadFromDbOrDefaults(key);
+        }
         long now = System.currentTimeMillis();
         CachedPolicy cached = cache.get(key);
         if (cached != null && cached.expiresAt() > now) {
             return cached.snapshot();
         }
-        PolicySnapshot loaded = loadFromDbOrDefaults(key);
-        cache.put(key, new CachedPolicy(loaded, now + CACHE_TTL_MS));
-        return loaded;
+        // 同租户加载与提交后的失效互斥，避免旧查询在失效之后回填旧值。
+        return cache.compute(key, (tenant, current) -> {
+            if (current != null && current.expiresAt() > now) {
+                return current;
+            }
+            return new CachedPolicy(loadFromDbOrDefaults(tenant), now + CACHE_TTL_MS);
+        }).snapshot();
     }
 
     /**
@@ -144,7 +154,6 @@ public class AuditPolicyService {
     public PolicySnapshot savePolicy(String tenantId, UpdatePolicyCommand cmd, String operator) {
         String key = normalizeTenant(tenantId);
         String actor = (operator != null && !operator.isBlank()) ? operator.trim() : BuiltInRoleConstants.USERNAME_ADMIN;
-        OffsetDateTime now = OffsetDateTime.now();
 
         AuditPolicyConfigEntity existing = policyMapper.selectOne(
                 new LambdaQueryWrapper<AuditPolicyConfigEntity>().eq(AuditPolicyConfigEntity::getTenantId, key)
@@ -174,9 +183,14 @@ public class AuditPolicyService {
             policyMapper.updateById(entity);
         }
 
-        PolicySnapshot snapshot = toSnapshot(entity);
-        cache.put(key, new CachedPolicy(snapshot, System.currentTimeMillis() + CACHE_TTL_MS));
-        return snapshot;
+        // 仅在最外层事务提交后丢弃旧值，回滚时保留原缓存。
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                cache.remove(key);
+            }
+        });
+        return toSnapshot(entity);
     }
 
     /**
