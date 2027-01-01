@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
 import com.cudx.cloud.admin.entity.ModelProviderEntity;
+import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -277,5 +280,131 @@ class ModelAdminServiceImplTest {
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
         }
+    }
+
+    /**
+     * 探活路径只接受站内且不含空白和上级目录的路径。
+     * @param path 不合法路径
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"//example.invalid", "../health", "a b", "a\rb", "a\nb"})
+    void rejectsInvalidProbePaths(String path) {
+        var cmd = new ModelAdminService.SaveProviderCommand("test", "OLLAMA", baseUrl, path, null, null, null);
+        assertEquals(PlatformAdminErrorCode.PROVIDER_HEALTH_PATH_INVALID.messageCode(),
+                assertThrows(BusinessException.class, () -> service.createProvider(cmd)).getMessageCode());
+    }
+
+    /** 兼容列表使用名称兜底，过滤残缺条目，重名模型保留首次发现的信息。 */
+    @Test
+    void compatibleDiscoveryDeduplicatesAndDetectsCapabilities() {
+        UUID id = UUID.randomUUID();
+        var provider = buildProvider(id, "OPENAI_COMPATIBLE", baseUrl + "/alt/v1");
+        provider.setApiKey(null);
+        when(providerMapper.selectOne(any())).thenReturn(provider);
+        mockServer.createContext("/alt/v1/models", exchange -> writeJson(exchange, 200, """
+                {"models":[null,42,{},{"id":" "},{"name":" o3-mini "},{"id":"o3-mini","owned_by":"late"},
+                  {"id":"o1"},{"id":"o4"},{"id":"qwq"},{"id":"reasoner"},{"id":"thinking"},
+                  {"id":"bge-m3"},{"id":"chat"}]}
+                """));
+        var existing = new ModelDefinitionEntity();
+        existing.setModelName("o3-mini");
+        when(definitionMapper.selectList(any())).thenReturn(List.of(existing));
+        var models = service.fetchRemoteModels(id);
+        assertEquals(8, models.size());
+        assertEquals(new ModelAdminService.RemoteModelItem("o3-mini", "o3-mini", "CHAT", true, true, null, true),
+                models.stream().filter(m -> m.modelName().equals("o3-mini")).findFirst().orElseThrow());
+        assertEquals(Set.of("o1", "o3-mini", "o4", "qwq", "reasoner", "thinking"),
+                models.stream().filter(ModelAdminService.RemoteModelItem::supportsThinking)
+                        .map(ModelAdminService.RemoteModelItem::modelName).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(models.stream().anyMatch(m -> "bge-m3".equals(m.modelName()) && "EMBEDDING".equals(m.modelType())));
+    }
+
+    /** 本地模型有能力声明时以声明为准，缺失声明时按名称推断。 */
+    @Test
+    void localDiscoverySeparatesToolsAndThinking() {
+        UUID id = UUID.randomUUID();
+        when(providerMapper.selectOne(any())).thenReturn(buildProvider(id, "OLLAMA", baseUrl + "/local"));
+        mockServer.createContext("/local/api/tags", exchange -> writeJson(exchange, 200, """
+                {"models":[null,{},{"name":" "},{"name":"plain"},{"name":"vec","capabilities":["embedding"]},
+                {"name":"multi","capabilities":["completion","embedding","THINKING"]}]}
+                """));
+        var models = service.fetchRemoteModels(id);
+        assertEquals(3, models.size());
+        assertTrue(models.contains(new ModelAdminService.RemoteModelItem(
+                "plain", "plain", "CHAT", true, false, "ollama", false)));
+        assertTrue(models.contains(new ModelAdminService.RemoteModelItem(
+                "multi", "multi", "CHAT", false, true, "ollama", false)));
+        assertTrue(models.contains(new ModelAdminService.RemoteModelItem(
+                "vec", "vec", "EMBEDDING", false, false, "ollama", false)));
+    }
+
+    /** 推理服务显式声明优先于模型名，地址后缀不能重复拼接。 */
+    @Test
+    void teiDiscoveryUsesTypeBeforeName() {
+        UUID id = UUID.randomUUID();
+        var provider = buildProvider(id, "TEI", baseUrl + "/embed");
+        when(providerMapper.selectOne(any())).thenReturn(provider);
+        assertTrue(service.testProviderConnection(id).reachable());
+        provider.setHealthCheckPath("health");
+        assertTrue(service.testProviderConnection(id).reachable());
+        List<String> bodies = List.of("""
+                {"id":"embed","model_type":{"classifier":{}}}
+                """, """
+                {"id":"vec","model_type":{"embedding":{}}}
+                """, """
+                {"id":"foo-embed"}
+                """, """
+                {"id":"embed-rerank","model_type":{}}
+                """, """
+                {"id":"rank"}
+                """);
+        List<String> expected = List.of("RERANK", "EMBEDDING", "EMBEDDING", "RERANK", "RERANK");
+        for (int i = 0; i < bodies.size(); i++) {
+            String body = bodies.get(i);
+            String path = "/tei" + i;
+            mockServer.createContext(path + "/info", exchange -> writeJson(exchange, 200, body));
+            provider.setBaseUrl(baseUrl + path);
+            assertEquals(expected.get(i), service.fetchRemoteModels(id).getFirst().modelType(), body);
+        }
+    }
+
+    /** 区分配置缺失、远程故障与空模型列表。 */
+    @Test
+    void distinguishesDiscoveryFailuresFromEmptyInventory() {
+        UUID id = UUID.randomUUID();
+        var provider = buildProvider(id, "OPENAI_COMPATIBLE", " ");
+        when(providerMapper.selectOne(any())).thenReturn(provider);
+        assertEquals(PlatformAdminErrorCode.PROVIDER_BASE_URL_MISSING.messageCode(),
+                assertThrows(BusinessException.class, () -> service.fetchRemoteModels(id)).getMessageCode());
+        provider.setBaseUrl(baseUrl + "/absent");
+        assertEquals(PlatformAdminErrorCode.REMOTE_MODEL_LIST_FETCH_FAILED.messageCode(),
+                assertThrows(BusinessException.class, () -> service.fetchRemoteModels(id)).getMessageCode());
+        mockServer.createContext("/empty/v1/models", exchange -> writeJson(exchange, 200, "{}"));
+        provider.setBaseUrl(baseUrl + "/empty");
+        assertTrue(service.fetchRemoteModels(id).isEmpty());
+    }
+
+    /** 类型缺省时读取当前租户的对话模型，价格、重试和输出限制保留原值。 */
+    @Test
+    void mapsOptionalRuntimeSettingsAndDefaults() {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", id.toString());
+        row.put("provider_name", "local");
+        row.put("max_output_tokens", 128);
+        row.put("cached_price_per_1k", BigDecimal.ONE);
+        row.put("currency", "USD");
+        row.put("max_retries", 0);
+        when(definitionMapper.selectDefaultRuntimeConfigByType("tenant-a", "CHAT")).thenReturn(List.of(row));
+        var config = service.resolveRuntimeConfig(null, " tenant-a ");
+        assertEquals(id, config.modelDefinitionId());
+        assertEquals(32768, config.contextWindow());
+        assertEquals(128, config.maxOutputTokens());
+        assertEquals("local", config.providerName());
+        assertEquals(Map.of("cachedPricePer1k", BigDecimal.ONE, "currency", "USD", "maxRetries", 0),
+                config.defaultParams());
+        row.put("max_output_tokens", 0);
+        org.junit.jupiter.api.Assertions.assertNull(service.resolveDefaultRuntimeConfigByType(null, "tenant-a").maxOutputTokens());
+        assertThrows(BusinessException.class, () -> service.resolveDefaultRuntimeConfigByType(null, " "));
     }
 }
