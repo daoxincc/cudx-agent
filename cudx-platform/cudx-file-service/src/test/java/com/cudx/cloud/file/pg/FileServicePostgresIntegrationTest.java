@@ -10,6 +10,8 @@ import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.file.config.MinioProperties;
 import com.cudx.cloud.file.dto.FileQuery;
 import com.cudx.cloud.file.entity.FileObjectEntity;
+import com.cudx.cloud.file.entity.FileGcTaskEntity;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.cudx.cloud.file.enums.FileGcTaskStatus;
 import com.cudx.cloud.file.mapper.FileGcTaskMapper;
 import com.cudx.cloud.file.service.impl.FileGcScheduler;
@@ -431,5 +433,43 @@ class FileServicePostgresIntegrationTest {
                 "SELECT count(*) FROM file_storage.file_gc_task WHERE object_key = ?", Integer.class,
                 fileObjectMapper.selectById(id).getObjectKey()));
         verifyNoInteractions(storage);
+    }
+
+    /** 在另一连接持有行锁时跳过任务，释放后下轮才允许执行。 */
+    @Test
+    void sweepSkipsLockedTask() throws Exception {
+        enqueue(0);
+        transactions.executeWithoutResult(status -> {
+            jdbcTemplate.queryForObject("SELECT id FROM file_storage.file_gc_task WHERE id = ? FOR UPDATE",
+                    UUID.class, taskId);
+            scheduler.sweepDueTasks();
+            verifyNoInteractions(storage);
+        });
+        scheduler.sweepDueTasks();
+        assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(taskId).getStatus());
+        verify(storage).removeObject(any(RemoveObjectArgs.class));
+    }
+
+    /** 模拟批次积压，过期后同一实例重新认领，旧快照不得继续删除或覆盖新租约。 */
+    @Test
+    void expiredBatchCannotExecuteAfterReclaim() throws Exception {
+        enqueue(0);
+        ReflectionTestUtils.invokeMethod(scheduler, "claimBatch");
+        FileGcTaskEntity stale = tasks.selectById(taskId);
+        assertEquals(FileGcTaskStatus.PROCESSING.name(), stale.getStatus());
+        jdbcTemplate.update("UPDATE file_storage.file_gc_task SET lease_until = now() - interval '1 minute' WHERE id = ?",
+                taskId);
+        ReflectionTestUtils.invokeMethod(scheduler, "claimBatch");
+        FileGcTaskEntity current = tasks.selectById(taskId);
+        assertTrue(current.getLeaseUntil().isAfter(OffsetDateTime.now()));
+        ReflectionTestUtils.invokeMethod(scheduler, "executeClaimedTask", stale);
+        verifyNoInteractions(storage);
+        assertEquals(FileGcTaskStatus.PROCESSING.name(), tasks.selectById(taskId).getStatus());
+        ReflectionTestUtils.invokeMethod(scheduler, "markTaskRetryOrFailed", stale, "旧批次失败");
+        assertEquals(FileGcTaskStatus.PROCESSING.name(), tasks.selectById(taskId).getStatus());
+        assertEquals(0, tasks.selectById(taskId).getRetryCount());
+        ReflectionTestUtils.invokeMethod(scheduler, "executeClaimedTask", current);
+        assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(taskId).getStatus());
+        verify(storage).removeObject(any(RemoveObjectArgs.class));
     }
 }

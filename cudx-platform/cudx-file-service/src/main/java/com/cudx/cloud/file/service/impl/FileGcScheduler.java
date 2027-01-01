@@ -38,7 +38,6 @@ public class FileGcScheduler {
     private final FileObjectMapper fileObjectMapper;
     private final FileGcTaskMapper gcTaskMapper;
     private final TransactionTemplate transactionTemplate;
-    private final String instanceOwner = "file-gc-" + UUID.randomUUID().toString().substring(0, 8);
 
     /**
      * 构造对象存储 GC 补偿调度器。
@@ -90,7 +89,7 @@ public class FileGcScheduler {
                     // 重复提交回调必须遵守与定时扫描相同的数据库退避时间。
                     .apply("next_retry_at <= CURRENT_TIMESTAMP")
                     .set(FileGcTaskEntity::getStatus, FileGcTaskStatus.PROCESSING.name())
-                    .set(FileGcTaskEntity::getLeaseOwner, instanceOwner)
+                    .set(FileGcTaskEntity::getLeaseOwner, "file-gc-" + UUID.randomUUID())
                     .set(FileGcTaskEntity::getLeaseUntil, now.plusSeconds(LEASE_SECONDS))
                     .set(FileGcTaskEntity::getUpdatedAt, now));
             return updated > 0 ? gcTaskMapper.selectById(taskId) : null;
@@ -100,6 +99,10 @@ public class FileGcScheduler {
         }
     }
 
+    /**
+     * 按批认领到期任务，每轮生成独立凭据以区分同一节点的前后两次认领。
+     * @return 已提交认领的任务
+     */
     List<FileGcTaskEntity> claimBatch() {
         List<FileGcTaskEntity> claimed = transactionTemplate.execute(status -> {
             List<FileGcTaskEntity> due = gcTaskMapper.lockDueOrExpiredTasks(BATCH_SIZE);
@@ -108,15 +111,16 @@ public class FileGcScheduler {
             }
             OffsetDateTime now = OffsetDateTime.now();
             OffsetDateTime leaseUntil = now.plusSeconds(LEASE_SECONDS);
+            String owner = "file-gc-" + UUID.randomUUID();
             for (FileGcTaskEntity item : due) {
                 gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
                         .eq(FileGcTaskEntity::getId, item.getId())
                         .set(FileGcTaskEntity::getStatus, FileGcTaskStatus.PROCESSING.name())
-                        .set(FileGcTaskEntity::getLeaseOwner, instanceOwner)
+                        .set(FileGcTaskEntity::getLeaseOwner, owner)
                         .set(FileGcTaskEntity::getLeaseUntil, leaseUntil)
                         .set(FileGcTaskEntity::getUpdatedAt, now));
                 item.setStatus(FileGcTaskStatus.PROCESSING.name());
-                item.setLeaseOwner(instanceOwner);
+                item.setLeaseOwner(owner);
                 item.setLeaseUntil(leaseUntil);
             }
             return due;
@@ -124,11 +128,19 @@ public class FileGcScheduler {
         return claimed != null ? claimed : List.of();
     }
 
+    /**
+     * 执行本轮仍持有租约的任务。
+     * @param task 认领时的任务快照
+     */
     void executeClaimedTask(FileGcTaskEntity task) {
         try {
             // 在对象键排他锁事务内二次确认无活跃引用后再物理删除，防止并发秒传刚写入新引用
             Boolean removed = transactionTemplate.execute(status -> {
                 fileObjectMapper.lockObjectKeyExclusive(task.getBucketName(), task.getObjectKey());
+                // 批次排队或等待对象锁期间可能已被接管，核验后锁住任务行，避免删除过程中再次认领。
+                if (gcTaskMapper.lockActiveLease(task.getId(), task.getLeaseOwner()) == null) {
+                    return false;
+                }
                 Long activeRefCount = fileObjectMapper.selectCount(
                         new LambdaQueryWrapper<FileObjectEntity>()
                                 .eq(FileObjectEntity::getBucketName, task.getBucketName())
@@ -136,7 +148,7 @@ public class FileGcScheduler {
                                 .eq(FileObjectEntity::getDeleted, false)
                 );
                 if (activeRefCount != null && activeRefCount > 0L) {
-                    markTaskDone(task.getId());
+                    markTaskDone(task);
                     return false;
                 }
                 try {
@@ -149,7 +161,7 @@ public class FileGcScheduler {
                 } catch (Exception ex) {
                     throw new IllegalStateException("removeObject failed: " + ex.getMessage(), ex);
                 }
-                markTaskDone(task.getId());
+                markTaskDone(task);
                 return true;
             });
             if (Boolean.TRUE.equals(removed)) {
@@ -165,12 +177,12 @@ public class FileGcScheduler {
     /**
      * 将 GC 任务状态更新为已完成并释放租约与错误记录。
      *
-     * @param taskId GC 任务主键 ID
+     * @param task 已锁定的任务快照
      */
-    private void markTaskDone(UUID taskId) {
+    private void markTaskDone(FileGcTaskEntity task) {
         OffsetDateTime now = OffsetDateTime.now();
-        gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
-                .eq(FileGcTaskEntity::getId, taskId)
+        gcTaskMapper.update(ownedTask(task)
+                .set(FileGcTaskEntity::getLeaseOwner, null)
                 .set(FileGcTaskEntity::getStatus, FileGcTaskStatus.DONE.name())
                 .set(FileGcTaskEntity::getLeaseUntil, null)
                 .set(FileGcTaskEntity::getLastError, null)
@@ -191,13 +203,25 @@ public class FileGcScheduler {
         long backoffSec = Math.min(3600L, 15L * (1L << Math.min(nextRetry, 8)));
         String truncatedErr = errorMsg != null && errorMsg.length() > 1000
                 ? errorMsg.substring(0, 1000) : errorMsg;
-        gcTaskMapper.update(new LambdaUpdateWrapper<FileGcTaskEntity>()
-                .eq(FileGcTaskEntity::getId, task.getId())
+        gcTaskMapper.update(ownedTask(task)
+                .set(FileGcTaskEntity::getLeaseOwner, null)
                 .set(FileGcTaskEntity::getStatus, (exceeded ? FileGcTaskStatus.FAILED : FileGcTaskStatus.PENDING).name())
                 .set(FileGcTaskEntity::getRetryCount, nextRetry)
                 .set(FileGcTaskEntity::getNextRetryAt, now.plusSeconds(backoffSec))
                 .set(FileGcTaskEntity::getLeaseUntil, null)
                 .set(FileGcTaskEntity::getLastError, truncatedErr)
                 .set(FileGcTaskEntity::getUpdatedAt, now));
+    }
+
+    /**
+     * 仅允许本轮认领者完成任务或记录重试，防止旧回调覆盖接管后的结果。
+     * @param task 认领时的任务快照
+     * @return 限制任务状态与租约归属的更新条件
+     */
+    private LambdaUpdateWrapper<FileGcTaskEntity> ownedTask(FileGcTaskEntity task) {
+        return new LambdaUpdateWrapper<FileGcTaskEntity>()
+                .eq(FileGcTaskEntity::getId, task.getId())
+                .eq(FileGcTaskEntity::getStatus, FileGcTaskStatus.PROCESSING.name())
+                .eq(FileGcTaskEntity::getLeaseOwner, task.getLeaseOwner());
     }
 }
