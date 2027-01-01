@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.system.dto.DictItemVO;
 import com.cudx.cloud.common.api.PageResult;
+import com.cudx.cloud.common.enums.EnableStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.i18n.CudxLocaleSupport;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -32,6 +34,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.Cursor;
@@ -42,6 +45,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -540,5 +544,127 @@ class SystemDictServiceImplTest {
         request.setItemLabel("高");
         request.setIsDefault(true);
         return request;
+    }
+
+    /** 空请求和只含空白编码的批次不应访问存储。 */
+    @Test
+    void emptyBatchesSkipStorage() {
+        assertTrue(service.batchListActiveItems(null, null).isEmpty());
+        assertTrue(service.batchListActiveItems(null, List.of()).isEmpty());
+        assertTrue(service.batchListActiveItems(null, List.of(" ", "")).isEmpty());
+        verifyNoInteractions(dictTypeMapper, dictItemMapper, redisProvider);
+    }
+
+    /** 未配置缓存时，不存在的字典返回空列表且不查子项。 */
+    @Test
+    void missingDictionarySkipsItemLookup() {
+        assertEquals(List.of(), service.listActiveItems(null, "missing"));
+        verify(dictTypeMapper).selectOne(any());
+        verifyNoInteractions(dictItemMapper);
+    }
+
+    /** 停用的字典类型不能暴露子项。 */
+    @Test
+    void disabledDictionarySkipsItemLookup() {
+        var type = buildType(UUID.randomUUID(), "priority", false);
+        type.setStatus(EnableStatus.DISABLED.name());
+        when(dictTypeMapper.selectOne(any())).thenReturn(type);
+        assertEquals(List.of(), service.listActiveItems(null, "priority"));
+        verifyNoInteractions(dictItemMapper);
+    }
+
+    /** 无缓存时按当前语言选择有效翻译，忽略空白和空值并补齐展示字段。 */
+    @Test
+    void uncachedItemsUseValidTranslationsAndPresentationDefaults() {
+        var previous = LocaleContextHolder.getLocaleContext();
+        try {
+            LocaleContextHolder.setLocale(Locale.US);
+            var item = buildItem(UUID.randomUUID(), "priority", "high");
+            item.setItemLabel("高");
+            item.setSortOrder(null);
+            item.setI18nLabels("""
+                    {" en-US ":" High ","fr":"  ","de":null}
+                    """);
+            stubPriority(item);
+            assertEquals(List.of(new DictItemVO("priority", "High", "high", "", "", false, 0)),
+                    service.listActiveItems(null, "priority"));
+            LocaleContextHolder.setLocale(Locale.FRANCE);
+            assertEquals("高", service.listActiveItems(null, "priority").getFirst().label());
+        } finally {
+            LocaleContextHolder.setLocaleContext(previous);
+        }
+    }
+
+    /** 版本读取异常时直接回源，恢复后重新使用当前租户已有的缓存。 */
+    @Test
+    void versionReadFailureBypassesCacheUntilRecovery() {
+        stubCache();
+        stubPriority(buildItem(UUID.randomUUID(), "priority", "fresh"));
+        String versionKey = "cudx:dict:ver:default:priority";
+        when(valueOps.get(versionKey)).thenThrow(new IllegalStateException("版本读取失败")).thenReturn("42");
+        when(valueOps.get(priorityKey("42"))).thenReturn("[]");
+
+        assertEquals("fresh", service.listActiveItems(" ", "priority").getFirst().value());
+        verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
+        assertTrue(service.listActiveItems(null, "priority").isEmpty());
+        verify(dictItemMapper, times(1)).selectList(any());
+    }
+
+    /** 版本初始化竞争失败时使用其他实例已写入的版本，不回源覆盖。 */
+    @Test
+    void versionInitializationUsesWinningCacheEntry() {
+        stubCache();
+        String versionKey = "cudx:dict:ver:default:priority";
+        when(valueOps.get(versionKey)).thenReturn(null, "winner");
+        when(valueOps.setIfAbsent(eq(versionKey), anyString(), eq(Duration.ofHours(24)))).thenReturn(false);
+        when(valueOps.get(priorityKey("winner"))).thenReturn("""
+                [{"dictCode":"priority","label":"高","value":"high","tagType":"","cssClass":"","isDefault":true,"sortOrder":1}]
+                """);
+        assertEquals(List.of(new DictItemVO("priority", "高", "high", "", "", true, 1)),
+                service.listActiveItems(null, "priority"));
+        verifyNoInteractions(dictTypeMapper, dictItemMapper);
+        verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
+    }
+
+    /** 缓存内容损坏时返回数据库结果，并修复同一版本下的缓存。 */
+    @Test
+    void malformedCacheEntryIsReplacedWithDatabaseResult() {
+        stubCache();
+        stubPriority(buildItem(UUID.randomUUID(), "priority", "fresh"));
+        when(valueOps.get("cudx:dict:ver:default:priority")).thenReturn("42");
+        String key = priorityKey("42");
+        when(valueOps.get(key)).thenReturn("{");
+
+        var expected = List.of(new DictItemVO("priority", "fresh", "fresh", "", "", false, 1));
+        assertEquals(expected, service.listActiveItems(null, "priority"));
+        var json = ArgumentCaptor.forClass(String.class);
+        verify(valueOps).set(eq(key), json.capture(), eq(Duration.ofHours(24)));
+        assertEquals(objectMapper.valueToTree(expected), objectMapper.readTree(json.getValue()));
+    }
+
+    /** 配置可用的字符串缓存。 */
+    private void stubCache() {
+        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+    }
+
+    /**
+     * 设置唯一可用的优先级选项。
+     *
+     * @param item 数据库返回的选项
+     */
+    private void stubPriority(SysDictItemEntity item) {
+        when(dictTypeMapper.selectOne(any())).thenReturn(buildType(UUID.randomUUID(), "priority", false));
+        when(dictItemMapper.selectList(any())).thenReturn(List.of(item));
+    }
+
+    /**
+     * 获取默认租户当前语种下的优先级缓存键。
+     *
+     * @param version 版本令牌
+     * @return 字典内容键
+     */
+    private String priorityKey(String version) {
+        return "cudx:dict:default:" + CudxLocaleSupport.currentLanguageTag() + ":priority:v" + version;
     }
 }
