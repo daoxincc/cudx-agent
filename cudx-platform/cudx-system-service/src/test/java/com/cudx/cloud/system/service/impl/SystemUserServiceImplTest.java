@@ -46,7 +46,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -455,8 +454,13 @@ class SystemUserServiceImplTest {
                 List.of(new SystemUserService.UserAssignmentCommand(orgA, "CUSTOM_A1", "", true)));
         assertEquals(1, granted.size());
         assertEquals("CUSTOM_A1", granted.getFirst().roleCode());
-        verify(userAssignmentMapper, atLeastOnce()).delete(any());
-        verify(userAssignmentMapper, atLeastOnce()).insert(any(SysUserAssignmentEntity.class));
+        verify(userAssignmentMapper).delete(any());
+        var assignment = org.mockito.ArgumentCaptor.forClass(SysUserAssignmentEntity.class);
+        verify(userAssignmentMapper).insert(assignment.capture());
+        assertEquals(targetId, assignment.getValue().getUserId());
+        assertEquals("default", assignment.getValue().getTenantId());
+        assertEquals(orgA, assignment.getValue().getOrgId());
+        assertEquals("CUSTOM_A1", assignment.getValue().getRoleCode());
 
         // 4. 操作人持有 CUSTOM(orgA)，尝试授予 ORG_AND_CHILD（但 orgA 存在未授权子组织 orgA1）-> 拒绝 403 且不写库
         UserContextHolder.set(new UserContext(
