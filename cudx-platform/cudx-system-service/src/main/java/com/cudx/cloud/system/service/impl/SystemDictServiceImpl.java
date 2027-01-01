@@ -39,7 +39,6 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -144,8 +143,6 @@ public class SystemDictServiceImpl implements SystemDictService {
             throw BusinessException.of(SystemErrorCode.DICT_CODE_EXISTS, code);
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
-        String operator = currentUsername();
         SysDictTypeEntity entity = new SysDictTypeEntity();
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(tenantId);
@@ -184,12 +181,11 @@ public class SystemDictServiceImpl implements SystemDictService {
                 throw BusinessException.of(SystemErrorCode.DICT_CODE_EXISTS, newCode);
             }
             // 级联更新子字典项的 dict_code
-            dictItemMapper.update(new LambdaUpdateWrapper<SysDictItemEntity>()
+            // 携带空实体触发统一审计填充，业务字段仅更新字典编码。
+            dictItemMapper.update(new SysDictItemEntity(), new LambdaUpdateWrapper<SysDictItemEntity>()
                     .eq(SysDictItemEntity::getTenantId, tenantId)
                     .eq(SysDictItemEntity::getDictCode, oldCode)
-                    .set(SysDictItemEntity::getDictCode, newCode)
-                    .set(SysDictItemEntity::getUpdatedBy, currentUsername())
-                    .set(SysDictItemEntity::getUpdatedAt, OffsetDateTime.now()));
+                    .set(SysDictItemEntity::getDictCode, newCode));
         }
 
         existing.setDictCode(newCode);
@@ -269,8 +265,6 @@ public class SystemDictServiceImpl implements SystemDictService {
             clearDefaultFlag(tenantId, code, null);
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
-        String operator = currentUsername();
         SysDictItemEntity entity = new SysDictItemEntity();
         entity.setId(UuidV7Util.nextId());
         entity.setTenantId(tenantId);
@@ -527,7 +521,8 @@ public class SystemDictServiceImpl implements SystemDictService {
         if (excludeId != null) {
             wrapper.ne(SysDictItemEntity::getId, excludeId);
         }
-        dictItemMapper.update(wrapper);
+        // 原默认项也发生了变更，交给统一审计处理器填写修改人和时间。
+        dictItemMapper.update(new SysDictItemEntity(), wrapper);
     }
 
     /**
@@ -834,18 +829,5 @@ public class SystemDictServiceImpl implements SystemDictService {
             return user.tenantId();
         }
         return TenantConstants.DEFAULT_TENANT;
-    }
-
-    /**
-     * 获取当前请求上下文中的操作人用户名，缺失时回退系统账号。
-     *
-     * @return 操作人用户名
-     */
-    private String currentUsername() {
-        UserContext user = UserContextHolder.get();
-        if (user != null && StringUtils.hasText(user.username())) {
-            return user.username();
-        }
-        return "system";
     }
 }

@@ -144,7 +144,7 @@ class SystemDictServiceImplTest {
         renameReq.setDictName("订单状态 v2");
         DictTypeVO renamed = service.updateType(t1.getId(), renameReq);
         assertEquals("order_status_v2", renamed.dictCode());
-        verify(dictItemMapper).update(any());
+        verify(dictItemMapper).update(any(SysDictItemEntity.class), any());
 
         SysDictTypeEntity builtIn = buildType(UUID.randomUUID(), "sys_gender", true);
         when(dictTypeMapper.selectById(builtIn.getId())).thenReturn(builtIn);
@@ -178,7 +178,7 @@ class SystemDictServiceImplTest {
         when(dictItemMapper.selectCount(any())).thenReturn(0L);
         SysDictItemEntity created = service.createItem("priority", req);
         assertEquals("HIGH", created.getItemValue());
-        verify(dictItemMapper).update(any());
+        verify(dictItemMapper).update(any(SysDictItemEntity.class), any());
         verify(dictItemMapper).insert(any(SysDictItemEntity.class));
 
         when(dictItemMapper.selectById(item.getId())).thenReturn(item);
