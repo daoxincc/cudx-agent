@@ -6,27 +6,19 @@ import com.cudx.cloud.audit.mapper.AuditPolicyConfigMapper;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.util.UuidV7Util;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.OffsetDateTime;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 审计实时告警规则阈值与冷热归档保留期动态策略服务。
  * <p>
- * 优先读取数据库持久化配置（带短周期本地缓存），未配置时自动回退服务端默认参数。
+ * 按租户直接读取数据库持久化配置，未配置时自动回退服务端默认参数。
  */
-@Slf4j
 @Service
 public class AuditPolicyService {
-
-    private static final long CACHE_TTL_MS = 30_000L;
 
     /**
      * 审计治理策略只读视图。
@@ -78,10 +70,7 @@ public class AuditPolicyService {
             Integer hotRetentionDays
     ) {}
 
-    private record CachedPolicy(PolicySnapshot snapshot, long expiresAt) {}
-
     private final AuditPolicyConfigMapper policyMapper;
-    private final Map<String, CachedPolicy> cache = new ConcurrentHashMap<>();
 
     @Value("${cudx.audit.alert.session-token-spike-threshold:50000}")
     private long defaultSessionTokenSpikeThreshold = 50000L;
@@ -117,33 +106,18 @@ public class AuditPolicyService {
     }
 
     /**
-     * 获取指定租户当前生效的审计告警与保留策略（带 30 秒本地缓存）。
+     * 获取指定租户当前生效的审计告警与保留策略。
      *
      * @param tenantId 租户标识（为空时使用默认租户）
      * @return 当前生效的策略快照
      */
     public PolicySnapshot getEffectivePolicy(String tenantId) {
-        String key = normalizeTenant(tenantId);
-        // 事务内读取自己的写入，不能将未提交的数据发布到进程共享缓存。
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            return loadFromDbOrDefaults(key);
-        }
-        long now = System.currentTimeMillis();
-        CachedPolicy cached = cache.get(key);
-        if (cached != null && cached.expiresAt() > now) {
-            return cached.snapshot();
-        }
-        // 同租户加载与提交后的失效互斥，避免旧查询在失效之后回填旧值。
-        return cache.compute(key, (tenant, current) -> {
-            if (current != null && current.expiresAt() > now) {
-                return current;
-            }
-            return new CachedPolicy(loadFromDbOrDefaults(tenant), now + CACHE_TTL_MS);
-        }).snapshot();
+        // 各实例直接读取同一已提交策略，事务内仍可读取本次写入。
+        return loadFromDbOrDefaults(normalizeTenant(tenantId));
     }
 
     /**
-     * 保存并刷新指定租户的审计告警与热数据保留策略。
+     * 保存指定租户的审计告警与热数据保留策略。
      *
      * @param tenantId 租户标识
      * @param cmd      策略更新命令
@@ -155,16 +129,9 @@ public class AuditPolicyService {
         String key = normalizeTenant(tenantId);
         String actor = (operator != null && !operator.isBlank()) ? operator.trim() : BuiltInRoleConstants.USERNAME_ADMIN;
 
-        AuditPolicyConfigEntity existing = policyMapper.selectOne(
-                new LambdaQueryWrapper<AuditPolicyConfigEntity>().eq(AuditPolicyConfigEntity::getTenantId, key)
-        );
-        boolean isNew = existing == null;
-        AuditPolicyConfigEntity entity = isNew ? new AuditPolicyConfigEntity() : existing;
-        if (isNew) {
-            entity.setId(UuidV7Util.nextId());
-            entity.setTenantId(key);
-        }
-
+        AuditPolicyConfigEntity entity = new AuditPolicyConfigEntity();
+        entity.setId(UuidV7Util.nextId());
+        entity.setTenantId(key);
         entity.setSessionTokenSpikeThreshold(clampLong(cmd.sessionTokenSpikeThreshold(), 1000L, 10_000_000L, defaultSessionTokenSpikeThreshold));
         entity.setToolFailureWindowMinutes(clampInt(cmd.toolFailureWindowMinutes(), 1, 1440, defaultToolFailureWindowMinutes));
         entity.setToolFailureThreshold(clampLong(cmd.toolFailureThreshold(), 1L, 1000L, defaultToolFailureThreshold));
@@ -173,42 +140,23 @@ public class AuditPolicyService {
         entity.setLoginFailureWindowMinutes(clampInt(cmd.loginFailureWindowMinutes(), 1, 1440, defaultLoginFailureWindowMinutes));
         entity.setLoginFailureThreshold(clampLong(cmd.loginFailureThreshold(), 1L, 1000L, defaultLoginFailureThreshold));
         entity.setHotRetentionDays(clampInt(cmd.hotRetentionDays(), 7, 3650, defaultHotRetentionDays));
-        if (actor != null && !actor.isBlank()) {
-            entity.setUpdatedBy(actor.trim());
-        }
-
-        if (isNew) {
-            policyMapper.insert(entity);
-        } else {
-            policyMapper.updateById(entity);
-        }
-
-        // 仅在最外层事务提交后丢弃旧值，回滚时保留原缓存。
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                cache.remove(key);
-            }
-        });
-        return toSnapshot(entity);
+        entity.setUpdatedBy(actor);
+        return toSnapshot(policyMapper.upsert(entity));
     }
 
     /**
-     * 从数据库加载租户动态审计策略，查询失败或未配置时回退至服务端默认阈值。
+     * 从数据库加载租户动态审计策略，未配置时回退至服务端默认阈值。
      *
      * @param tenantId 归一化后的租户标识
      * @return 生效的策略快照
      */
     private PolicySnapshot loadFromDbOrDefaults(String tenantId) {
-        try {
-            AuditPolicyConfigEntity entity = policyMapper.selectOne(
-                    new LambdaQueryWrapper<AuditPolicyConfigEntity>().eq(AuditPolicyConfigEntity::getTenantId, tenantId)
-            );
-            if (entity != null) {
-                return toSnapshot(entity);
-            }
-        } catch (Exception ex) {
-            log.warn("加载审计动态策略失败，将回退默认配置: tenantId={}, reason={}", tenantId, ex.getMessage());
+        // 数据库查询失败时中止本次操作，避免误用默认保留期归档。
+        AuditPolicyConfigEntity entity = policyMapper.selectOne(
+                new LambdaQueryWrapper<AuditPolicyConfigEntity>().eq(AuditPolicyConfigEntity::getTenantId, tenantId)
+        );
+        if (entity != null) {
+            return toSnapshot(entity);
         }
         return new PolicySnapshot(
                 defaultSessionTokenSpikeThreshold,

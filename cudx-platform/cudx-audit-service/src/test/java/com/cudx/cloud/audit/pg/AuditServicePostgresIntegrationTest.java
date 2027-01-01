@@ -34,7 +34,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
-import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -48,15 +47,18 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 审计中心真实 PostgreSQL 18 集成测试：
  * 验证 {@link AuditAgentTraceMapper#sumSessionTokens(String, String)} 跨租户同会话 ID 绝不串算，
- * 以及 {@link AuditServiceImpl#queryAgentTraces(AuditAgentTraceQuery)} 在双租户与 {@code SELF}/{@code ALL} 下的真实 SQL 隔离。
+ * 以及 {@link AuditServiceImpl#queryAgentTraces(AgentTraceQuery)} 在双租户与 {@code SELF}/{@code ALL} 下的真实 SQL 隔离。
  */
 @ExtendWith(AuditPostgresEnvAvailableCondition.class)
-@Import(AuditPolicyService.class)
+@Import({AuditPolicyService.class, AuditServiceImpl.class})
 @SpringBootTest(
         classes = AuditPgTestApplication.class,
         properties = {
@@ -67,8 +69,8 @@ import static org.mockito.Mockito.mock;
 )
 class AuditServicePostgresIntegrationTest {
 
-    private static final String TENANT_A = "tc_audit_pg_a";
-    private static final String TENANT_B = "tc_audit_pg_b";
+    private final String tenantA = "audit-a-" + UUID.randomUUID();
+    private final String tenantB = "audit-b-" + UUID.randomUUID();
 
     private static final String EXTERNAL_URL = System.getProperty("cudx.pg.test.url", "");
     private static final String EXTERNAL_USER = System.getProperty("cudx.pg.test.username", "cudx");
@@ -99,7 +101,14 @@ class AuditServicePostgresIntegrationTest {
 
     private final String policyTenant = "it_policy_" + UuidV7Util.nextId();
 
-    private AuditServiceImpl auditService;
+    @Autowired
+    private AuditService auditService;
+    @MockitoBean
+    private AuditHashChainSupport hashChain;
+    @MockitoBean
+    private AuditAlertSupport alerts;
+    @MockitoBean
+    private AuditArchiveExportSupport archives;
 
     static boolean isDatabaseAvailable() {
         if (!EXTERNAL_URL.isBlank()) {
@@ -217,17 +226,8 @@ class AuditServicePostgresIntegrationTest {
     @BeforeEach
     void setUp() {
         UserContextHolder.clear();
-        cleanTestData();
-        auditService = new AuditServiceImpl(
-                dataChangeMapper,
-                agentTraceMapper,
-                loginLogMapper,
-                alertMapper,
-                new ObjectMapper(),
-                mock(AuditHashChainSupport.class),
-                mock(AuditAlertSupport.class),
-                mock(AuditArchiveExportSupport.class)
-        );
+        assertTrue(AopUtils.isAopProxy(auditService));
+        assertTrue(AopUtils.isAopProxy(policies));
     }
 
     @AfterEach
@@ -240,12 +240,12 @@ class AuditServicePostgresIntegrationTest {
     @DisplayName("真实 DB：不同租户存在相同 sessionId 时，sumSessionTokens 必须按租户严格隔离，绝不串算")
     void sumSessionTokens_isolatesSameSessionIdAcrossTenants() {
         String sharedSessionId = "shared-sess-" + UUID.randomUUID();
-        insertTrace(TENANT_A, sharedSessionId, "u-alice", "alice", 1200);
-        insertTrace(TENANT_A, sharedSessionId, "u-alice", "alice", 800);
-        insertTrace(TENANT_B, sharedSessionId, "u-bob", "bob", 5000);
+        insertTrace(tenantA, sharedSessionId, "u-alice", "alice", 1200);
+        insertTrace(tenantA, sharedSessionId, "u-alice", "alice", 800);
+        insertTrace(tenantB, sharedSessionId, "u-bob", "bob", 5000);
 
-        assertEquals(2000L, agentTraceMapper.sumSessionTokens(TENANT_A, sharedSessionId));
-        assertEquals(5000L, agentTraceMapper.sumSessionTokens(TENANT_B, sharedSessionId));
+        assertEquals(2000L, agentTraceMapper.sumSessionTokens(tenantA, sharedSessionId));
+        assertEquals(5000L, agentTraceMapper.sumSessionTokens(tenantB, sharedSessionId));
         assertEquals(0L, agentTraceMapper.sumSessionTokens("tc_non_existent", sharedSessionId));
     }
 
@@ -253,13 +253,13 @@ class AuditServicePostgresIntegrationTest {
     @DisplayName("真实 DB：queryAgentTraces 在双租户与 SELF/ALL 数据权限下严格执行真实 SQL 过滤")
     void queryAgentTraces_enforcesTenantAndSelfDataScopeInRealSql() {
         String sessA = "sess-scope-" + UUID.randomUUID();
-        insertTrace(TENANT_A, sessA, "u-alice", "alice", 100);
-        insertTrace(TENANT_A, sessA, "u-bob", "bob", 200);
-        insertTrace(TENANT_B, sessA, "u-alice", "alice", 300);
+        insertTrace(tenantA, sessA, "u-alice", "alice", 100);
+        insertTrace(tenantA, sessA, "u-bob", "bob", 200);
+        insertTrace(tenantB, sessA, "u-alice", "alice", 300);
 
         // 租户 A 的 SELF 用户 alice：只能看到自己在租户 A 的 1 条，绝看不到租户 A 的 bob 或租户 B 同名 alice
         UserContextHolder.set(new UserContext(
-                "u-alice", "alice", TENANT_A,
+                "u-alice", "alice", tenantA,
                 Set.of("USER"), Set.of("audit:trace:list"), false,
                 null, null, DataScopeType.SELF, Set.of()
         ));
@@ -274,7 +274,7 @@ class AuditServicePostgresIntegrationTest {
 
         // 租户 A 的 ALL 管理员：能看到租户 A 全部 2 条，但绝看不到租户 B 的记录
         UserContextHolder.set(new UserContext(
-                "u-admin", "admin", TENANT_A,
+                "u-admin", "admin", tenantA,
                 Set.of("ADMIN"), Set.of("audit:trace:list"), true,
                 null, null, DataScopeType.ALL, Set.of()
         ));
@@ -314,7 +314,7 @@ class AuditServicePostgresIntegrationTest {
 
     private void cleanTestData() {
         jdbcTemplate.update("DELETE FROM audit_center.audit_policy_config WHERE tenant_id = ?", policyTenant);
-        jdbcTemplate.update("DELETE FROM audit_center.audit_agent_trace WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+        jdbcTemplate.update("DELETE FROM audit_center.audit_agent_trace WHERE tenant_id IN (?, ?)", tenantA, tenantB);
     }
 
     /** 事务内可见自身更新，回滚后读取仍为最近一次已提交策略。 */
@@ -362,5 +362,42 @@ class AuditServicePostgresIntegrationTest {
      */
     private UpdatePolicyCommand retention(int days) {
         return new UpdatePolicyCommand(null, null, null, null, null, null, null, days);
+    }
+
+    /** 用独立数据库写入模拟另一实例提交策略，已读租户也必须立即看到新值。 */
+    @Test
+    void policyReflectsExternalCommit() {
+        policies.savePolicy(policyTenant, retention(45), "alice");
+        assertEquals(45, policies.getEffectivePolicy(policyTenant).hotRetentionDays());
+        assertEquals(1, jdbcTemplate.update("""
+                UPDATE audit_center.audit_policy_config SET hot_retention_days = 71, updated_by = 'bob'
+                WHERE tenant_id = ?
+                """, policyTenant));
+        var current = policies.getEffectivePolicy(policyTenant);
+        assertEquals(71, current.hotRetentionDays());
+        assertEquals("bob", current.updatedBy());
+    }
+
+    /** 两个独立事务并发首次保存同租户策略，最终只保留一份完整配置。 */
+    @Test
+    void concurrentFirstSave() throws Exception {
+        CyclicBarrier start = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(UserContextHolder.wrapCallable(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return policies.savePolicy(policyTenant, retention(31), "alice");
+            }));
+            var second = pool.submit(UserContextHolder.wrapCallable(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return policies.savePolicy(policyTenant, retention(42), "bob");
+            }));
+            var a = first.get(10, TimeUnit.SECONDS);
+            var b = second.get(10, TimeUnit.SECONDS);
+            assertEquals(31, a.hotRetentionDays());
+            assertEquals(42, b.hotRetentionDays());
+            assertTrue(Set.of(a, b).contains(policies.getEffectivePolicy(policyTenant)));
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM audit_center.audit_policy_config WHERE tenant_id = ?", Integer.class, policyTenant));
+        }
     }
 }
