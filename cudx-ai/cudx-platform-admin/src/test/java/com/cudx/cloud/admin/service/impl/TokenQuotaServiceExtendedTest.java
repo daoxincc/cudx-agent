@@ -24,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -71,7 +73,7 @@ class TokenQuotaServiceExtendedTest {
 
     @Test
     @DisplayName("策略分页、创建、编辑、启停与删除完整路径及边界校验")
-    void policyCrud_coversAllBranches() {
+    void policyCrud_validatesConflictsAndMissingRows() {
         // 校验失败
         assertThrows(BusinessException.class, () -> service.createPolicy("t1", "op", null));
         assertThrows(BusinessException.class, () -> service.createPolicy("t1", "op",
@@ -97,7 +99,7 @@ class TokenQuotaServiceExtendedTest {
         pPage.setTotal(1);
         when(policyMapper.selectPage(any(), any())).thenReturn(pPage);
         PageResult<AiTokenQuotaPolicyEntity> pageRes = service.pagePolicies("t1",
-                new TokenQuotaService.QuotaPolicyQuery(QuotaScopeType.ROLE, "DISABLED", "编辑", 1, 10));
+                new TokenQuotaService.QuotaPolicyQuery(QuotaScopeType.ROLE, "编辑", "DISABLED", 1, 10));
         assertEquals(1, pageRes.total());
 
         // 编辑：不存在 / 冲突 / 正常更新
@@ -191,5 +193,89 @@ class TokenQuotaServiceExtendedTest {
                 60, 40, 0, 100, BigDecimal.ZERO, 60));
         verify(logMapper, times(3)).insert(any(AiTokenUsageLogEntity.class));
         verify(ledgerMapper, times(6)).upsertIncrement(any(AiTokenUsageLedgerEntity.class));
+    }
+
+    /** 默认策略不需要指定目标，工作流按组织计费时默认仅告警。 */
+    @Test
+    void normalizesPolicyDefaultsByScope() {
+        var tenant = service.createPolicy("t1", null, new TokenQuotaService.QuotaPolicySaveRequest(
+                QuotaScopeType.TENANT_DEFAULT, null, null, null, 0L, null, null, null, null));
+        assertEquals("DEFAULT", tenant.getTargetId());
+        assertEquals("全租户默认配额", tenant.getTargetName());
+        assertEquals(-1L, tenant.getDailyTokenLimit());
+        assertEquals(0L, tenant.getMonthlyTokenLimit());
+        assertEquals(80, tenant.getWarnThresholdPct());
+        assertEquals("BLOCK", tenant.getExceedAction());
+        assertEquals("ACTIVE", tenant.getStatus());
+        var workflow = service.createPolicy("t1", "editor", new TokenQuotaService.QuotaPolicySaveRequest(
+                QuotaScopeType.WORKFLOW_ORG, " org ", " ", 1L, 3L, null, 0, "ACTIVE", null));
+        assertEquals("org", workflow.getTargetName());
+        assertEquals("WARN", workflow.getExceedAction());
+        assertEquals(1, workflow.getWarnThresholdPct());
+        assertThrows(BusinessException.class, () -> service.createPolicy("t1", "editor",
+                new TokenQuotaService.QuotaPolicySaveRequest(null, null, null, null, null, null, null, null, null)));
+    }
+
+    /** 未命中个人和组织时取租户策略，缺少用户标识时不关联其他用户的账本。 */
+    @Test
+    void fallsBackOnlyToMatchingPolicies() {
+        var org = new AiTokenQuotaPolicyEntity();
+        org.setScopeType("ORG");
+        org.setTargetId(UUID.randomUUID().toString());
+        var tenant = new AiTokenQuotaPolicyEntity();
+        tenant.setScopeType("TENANT_DEFAULT");
+        tenant.setDailyTokenLimit(25L);
+        tenant.setMonthlyTokenLimit(500L);
+        tenant.setExceedAction("WARN");
+        tenant.setWarnThresholdPct(70);
+        when(policyMapper.selectList(any())).thenReturn(List.of(org, tenant)).thenReturn(List.of(org));
+        var fallback = service.resolveEffectiveChatQuota("t1", null, UUID.randomUUID(), null);
+        assertEquals(QuotaScopeType.TENANT_DEFAULT, fallback.matchedScope());
+        assertEquals(25L, fallback.dailyTokenLimit());
+        assertEquals(0L, fallback.dailyUsedTokens());
+        var none = service.resolveEffectiveChatQuota("t1", " ", null, List.of());
+        assertNull(none.matchedScope());
+        assertEquals(-1L, none.dailyTokenLimit());
+        verifyNoInteractions(ledgerMapper);
+    }
+
+    /** 空账本查询保留分页边界，流水汇总忽略空成本及缺失的令牌数。 */
+    @Test
+    void emptyFiltersAndNullableTotals() {
+        when(policyMapper.selectPage(any(), any())).thenReturn(new Page<AiTokenQuotaPolicyEntity>());
+        assertEquals(0L, service.pagePolicies("t1",
+                new TokenQuotaService.QuotaPolicyQuery(null, null, null, 1, 20)).total());
+        when(ledgerMapper.selectPage(any(), any())).thenReturn(new Page<AiTokenUsageLedgerEntity>());
+        assertEquals(0L, service.pageLedger("t1",
+                new TokenQuotaService.UsageLedgerQuery(null, "DAILY", "20270101", null, 1, 10)).total());
+        when(logMapper.selectPage(any(), any())).thenReturn(new Page<AiTokenUsageLogEntity>());
+        when(logMapper.selectList(any())).thenReturn(List.of(new AiTokenUsageLogEntity()));
+        var result = service.pageUsageLogs("t1",
+                new TokenQuotaService.UsageLogQuery(null, null, null, null, null, null, 0, 110));
+        assertEquals(1L, result.page().pageNum());
+        assertEquals(100L, result.page().pageSize());
+        assertEquals(BigDecimal.ZERO, result.summary().totalEstimatedCost());
+        assertEquals(0L, result.summary().totalTokens());
+    }
+
+    /** 无身份对话与无组织工作流各自写入日月账本，负数用量按零处理。 */
+    @Test
+    void recordsAnonymousAndUnassignedUsage() {
+        for (AiUsageScene scene : new AiUsageScene[]{null, AiUsageScene.WORKFLOW}) {
+            service.recordUsage(new TokenUsageRecordRequest("t1", scene, null, null, null, null,
+                    null, null, null, null, null, null, null, null, -5, 12, -3, 0, null, -1));
+        }
+        var rows = ArgumentCaptor.forClass(AiTokenUsageLedgerEntity.class);
+        verify(ledgerMapper, times(4)).upsertIncrement(rows.capture());
+        assertEquals(List.of("anonymous", "anonymous", "DEFAULT", "DEFAULT"),
+                rows.getAllValues().stream().map(AiTokenUsageLedgerEntity::getOwnerId).toList());
+        for (var row : rows.getAllValues()) {
+            assertEquals(row.getOwnerId(), row.getOwnerName());
+            assertEquals(12L, row.getTotalTokens());
+            assertEquals(0L, row.getCachedTokens());
+        }
+        var fallback = service.resolveEffectiveWorkflowQuota("t1", null);
+        assertEquals(QuotaExceedAction.WARN, fallback.exceedAction());
+        assertNull(fallback.matchedScope());
     }
 }
