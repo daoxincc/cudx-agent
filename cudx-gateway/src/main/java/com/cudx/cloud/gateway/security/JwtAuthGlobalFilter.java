@@ -1,7 +1,6 @@
 package com.cudx.cloud.gateway.security;
 
 import com.cudx.cloud.common.exception.CommonErrorCode;
-import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.AuthScopeCacheConstants;
 import com.cudx.cloud.common.security.InternalAuthSigner;
@@ -10,7 +9,6 @@ import com.cudx.cloud.gateway.filter.AccessLogGlobalFilter;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import com.cudx.cloud.gateway.handler.GatewayErrorResponseHelper;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -297,14 +295,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
      */
     private void logWarnWithTrace(ServerWebExchange exchange, String format, Object... args) {
         String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
-        }
-        try {
-            log.warn(format, args);
-        } finally {
-            MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
-        }
+        SkyWalkingTraceIdGlobalFilter.logWithTrace(traceId, () -> log.warn(format, args));
     }
 
     /**

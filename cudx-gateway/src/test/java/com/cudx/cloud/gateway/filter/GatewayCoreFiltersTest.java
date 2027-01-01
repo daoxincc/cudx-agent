@@ -4,8 +4,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
@@ -89,10 +91,24 @@ class GatewayCoreFiltersTest {
     void accessLogFilter_logsNormalErrorStatusAndSanitizesSensitiveQueryParams() {
         Logger logger = (Logger) LoggerFactory.getLogger(AccessLogGlobalFilter.class);
         Level previous = logger.getLevel();
-        var logs = new ListAppender<ILoggingEvent>();
+        String traceKey = CudxTraceIdConverter.MDC_TRACE_ID_KEY;
+        String previousTrace = MDC.get(traceKey);
+        var logs = new ListAppender<ILoggingEvent>() {
+            /**
+             * 记录日志写入时的上下文，避免断言阶段才读取线程变量。
+             *
+             * @param event 日志事件
+             */
+            @Override
+            protected void append(ILoggingEvent event) {
+                event.prepareForDeferredProcessing();
+                super.append(event);
+            }
+        };
         logs.start();
         logger.addAppender(logs);
         try {
+            MDC.put(traceKey, "outer");
             logger.setLevel(Level.DEBUG);
             AccessLogGlobalFilter filter = new AccessLogGlobalFilter();
 
@@ -104,11 +120,15 @@ class GatewayCoreFiltersTest {
             okEx.getResponse().setStatusCode(HttpStatus.OK);
             filter.filter(okEx, ex -> Mono.empty()).block();
 
-            // 400 与 500 状态码
+            // 请求日志使用自己的链路标识，写完后还原外层上下文。
+            assertEquals("outer", MDC.get(traceKey));
+            assertEquals("trace-1", logs.list.getFirst().getMDCPropertyMap().get(traceKey));
             MockServerWebExchange warnEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/bad").build());
             warnEx.getResponse().setStatusCode(HttpStatus.BAD_REQUEST);
             filter.filter(warnEx, ex -> Mono.empty()).block();
 
+            assertEquals("outer", MDC.get(traceKey));
+            MDC.remove(traceKey);
             MockServerWebExchange errStatusEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/err").build());
             errStatusEx.getResponse().setStatusCode(HttpStatus.INTERNAL_SERVER_ERROR);
             filter.filter(errStatusEx, ex -> Mono.empty()).block();
@@ -120,11 +140,14 @@ class GatewayCoreFiltersTest {
 
             // 下游链路抛异常
             MockServerWebExchange failEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/crash").build());
+            failEx.getAttributes().put(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID, "trace-failure");
             var failure = new IllegalStateException("downstream error?token=sample-five");
             assertSame(failure, assertThrows(IllegalStateException.class,
                     () -> filter.filter(failEx, ex -> Mono.error(failure)).block()));
 
+            assertNull(MDC.get(traceKey));
             assertEquals(5, logs.list.size());
+            assertEquals("trace-failure", logs.list.getLast().getMDCPropertyMap().get(traceKey));
             assertEquals(List.of(Level.INFO, Level.WARN, Level.ERROR, Level.DEBUG, Level.ERROR),
                     logs.list.stream().map(ILoggingEvent::getLevel).toList());
             String message = logs.list.getFirst().getFormattedMessage();
@@ -137,6 +160,11 @@ class GatewayCoreFiltersTest {
                 assertNull(event.getThrowableProxy(), "访问日志不应附带可能包含原始请求的异常");
             }
         } finally {
+            if (previousTrace == null) {
+                MDC.remove(traceKey);
+            } else {
+                MDC.put(traceKey, previousTrace);
+            }
             logger.detachAppender(logs);
             logs.stop();
             logger.setLevel(previous);

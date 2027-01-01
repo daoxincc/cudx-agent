@@ -1,12 +1,10 @@
 package com.cudx.cloud.gateway.crypto;
 
 import com.cudx.cloud.common.exception.CommonErrorCode;
-import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.common.security.CryptoHeaderConstants;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import com.cudx.cloud.gateway.handler.GatewayErrorResponseHelper;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -272,7 +270,7 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * 临时注入当前请求 TraceId 至 MDC 后输出警告日志，并在结束后清理 MDC。
+     * 临时注入当前请求 TraceId 至 MDC 后输出警告日志，并在结束后恢复 MDC。
      *
      * @param exchange 当前请求交换上下文
      * @param format   日志模板
@@ -280,14 +278,7 @@ public class RequestFieldDecryptGlobalFilter implements GlobalFilter, Ordered {
      */
     private void logWarnWithTrace(ServerWebExchange exchange, String format, Object... args) {
         String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
-        }
-        try {
-            log.warn(format, args);
-        } finally {
-            MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
-        }
+        SkyWalkingTraceIdGlobalFilter.logWithTrace(traceId, () -> log.warn(format, args));
     }
 
     /**

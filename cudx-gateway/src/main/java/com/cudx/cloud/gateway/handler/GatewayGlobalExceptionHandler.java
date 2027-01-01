@@ -3,10 +3,8 @@ package com.cudx.cloud.gateway.handler;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.exception.CommonErrorCode;
-import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import com.cudx.cloud.gateway.filter.SkyWalkingTraceIdGlobalFilter;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webflux.error.ErrorWebExceptionHandler;
@@ -206,10 +204,7 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
     private void logErrorWithTrace(ServerWebExchange exchange, ErrorResolution resolution, Throwable ex) {
         ServerHttpRequest request = exchange.getRequest();
         String traceId = exchange.getAttribute(SkyWalkingTraceIdGlobalFilter.ATTR_TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
-        }
-        try {
+        SkyWalkingTraceIdGlobalFilter.logWithTrace(traceId, () -> {
             if (resolution.httpStatus().is5xxServerError()) {
                 log.error("网关服务端异常：method={}，path={}，status={}，code={}，msg={}",
                         request.getMethod(), request.getURI().getPath(),
@@ -219,9 +214,7 @@ public class GatewayGlobalExceptionHandler implements ErrorWebExceptionHandler {
                         request.getMethod(), request.getURI().getPath(),
                         resolution.code(), resolution.messageCode(), resolution.message());
             }
-        } finally {
-            MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
-        }
+        });
     }
 
     /**

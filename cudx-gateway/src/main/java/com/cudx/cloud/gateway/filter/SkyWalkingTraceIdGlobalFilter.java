@@ -1,8 +1,10 @@
 package com.cudx.cloud.gateway.filter;
 
 import cn.hutool.core.util.IdUtil;
+import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.skywalking.apm.toolkit.trace.TraceContext;
+import org.slf4j.MDC;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -91,5 +93,30 @@ public class SkyWalkingTraceIdGlobalFilter implements GlobalFilter, Ordered {
     @Override
     public int getOrder() {
         return Ordered.HIGHEST_PRECEDENCE;
+    }
+
+    /**
+     * 仅在同步写日志时使用请求链路标识，结束后恢复调用方上下文。
+     *
+     * @param traceId 请求链路标识
+     * @param action 日志写入操作
+     */
+    public static void logWithTrace(String traceId, Runnable action) {
+        if (traceId == null || traceId.isBlank()) {
+            action.run();
+            return;
+        }
+        String key = CudxTraceIdConverter.MDC_TRACE_ID_KEY;
+        String previous = MDC.get(key);
+        MDC.put(key, traceId);
+        try {
+            action.run();
+        } finally {
+            if (previous == null) {
+                MDC.remove(key);
+            } else {
+                MDC.put(key, previous);
+            }
+        }
     }
 }

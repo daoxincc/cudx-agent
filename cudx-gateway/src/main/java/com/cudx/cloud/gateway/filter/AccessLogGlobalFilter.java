@@ -1,8 +1,6 @@
 package com.cudx.cloud.gateway.filter;
 
-import com.cudx.cloud.common.logging.CudxTraceIdConverter;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.MDC;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -122,10 +120,7 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
         String methodName = ctx.method() != null ? ctx.method().name() : "-";
         String clientIp = ctx.clientIp();
 
-        if (traceId != null && !traceId.isBlank()) {
-            MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, traceId);
-        }
-        try {
+        SkyWalkingTraceIdGlobalFilter.logWithTrace(traceId, () -> {
             if (isNoisyRequest(ctx.method(), ctx.path()) && status < 400 && error == null && !clientCancelled) {
                 log.debug("网关访问 {} {} | route={} | status={} | cost={}ms | user={} | ip={}",
                         methodName, fullPath, routeId, status, costMs, user, clientIp);
@@ -149,9 +144,7 @@ public class AccessLogGlobalFilter implements GlobalFilter, Ordered {
                 log.info("网关访问 {} {} | route={} | target={} | status={} | cost={}ms | user={} | ip={}",
                         methodName, fullPath, routeId, target, status, costMs, user, clientIp);
             }
-        } finally {
-            MDC.remove(CudxTraceIdConverter.MDC_TRACE_ID_KEY);
-        }
+        });
     }
 
     /**
