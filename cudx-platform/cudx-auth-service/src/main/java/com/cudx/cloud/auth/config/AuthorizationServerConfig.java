@@ -32,6 +32,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.config.annotation.web.configurers.oauth2.server.authorization.OAuth2AuthorizationServerConfigurer;
+import org.springframework.security.config.annotation.web.configurers.oauth2.server.authorization.OAuth2TokenEndpointConfigurer;
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 import org.springframework.security.oauth2.server.authorization.token.DelegatingOAuth2TokenGenerator;
 import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
@@ -58,30 +59,33 @@ import java.util.List;
 public class AuthorizationServerConfig {
 
     /**
-     * 注册自定义 OAuth2 密码模式认证提供器。
+     * 为令牌端点配置自定义 OAuth2 密码模式。
      *
      * @param authorizationService Redis OAuth2 授权存储服务
      * @param tokenGenerator       OAuth2 令牌生成器
      * @param userDetailsService   用户认证详情服务
      * @param passwordEncoder      密码编码器
-     * @return 密码模式认证提供器
+     * @return 令牌端点定制器
      */
     @Bean
-    public PasswordGrantAuthenticationProvider passwordGrantAuthenticationProvider(
+    public Customizer<OAuth2TokenEndpointConfigurer> passwordGrantCustomizer(
             OAuth2AuthorizationService authorizationService,
             OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator,
             CudxUserDetailsService userDetailsService,
             PasswordEncoder passwordEncoder
     ) {
-        return new PasswordGrantAuthenticationProvider(
+        // 提供器仅注册到令牌端点，避免全局认证管理器在认证失败后再次执行相同的用户查询。
+        var provider = new PasswordGrantAuthenticationProvider(
                 authorizationService, tokenGenerator, userDetailsService, passwordEncoder);
+        return endpoint -> endpoint.accessTokenRequestConverter(new PasswordGrantAuthenticationConverter())
+                .authenticationProvider(provider);
     }
 
     /**
      * 授权服务器核心安全过滤链（优先级 1）。
      *
      * @param http             HTTP 安全构建器
-     * @param passwordProvider 自定义密码模式认证提供器
+     * @param passwordGrantCustomizer 密码模式端点定制器
      * @return OAuth2 协议端点安全过滤链
      * @throws Exception 配置异常
      */
@@ -89,16 +93,14 @@ public class AuthorizationServerConfig {
     @Order(1)
     public SecurityFilterChain authorizationServerSecurityFilterChain(
             HttpSecurity http,
-            PasswordGrantAuthenticationProvider passwordProvider
+            Customizer<OAuth2TokenEndpointConfigurer> passwordGrantCustomizer
     ) throws Exception {
         OAuth2AuthorizationServerConfigurer authorizationServerConfigurer = new OAuth2AuthorizationServerConfigurer();
 
         http.securityMatcher(authorizationServerConfigurer.getEndpointsMatcher())
                 .with(authorizationServerConfigurer, authorizationServer -> authorizationServer
                         .oidc(Customizer.withDefaults())
-                        .tokenEndpoint(tokenEndpoint -> tokenEndpoint
-                                .accessTokenRequestConverter(new PasswordGrantAuthenticationConverter())
-                                .authenticationProvider(passwordProvider)))
+                        .tokenEndpoint(passwordGrantCustomizer))
                 .authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions.defaultAuthenticationEntryPointFor(
                         new LoginUrlAuthenticationEntryPoint("/login"),
