@@ -31,6 +31,7 @@ import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.ExchangeFunction;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.OutputStream;
@@ -53,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -387,5 +389,40 @@ class GatewayAuthScopeResolverTest {
         assertEquals(List.of("menu:chat"), latest.permissions());
         assertEquals(DataScopeType.SELF.name(), latest.dataScope());
         assertEquals(1, serverCalls.get());
+    }
+
+    /** 同一版本的请求共用在途查询，但复核失败后立即重试必须重新读取系统服务。 */
+    @Test
+    void sharesPendingRefreshAndReleasesItBeforeRetry() {
+        UUID user = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        var claims = buildClaims(user, org, DataScopeType.ALL.name(), List.of());
+        String tenantKey = AuthScopeCacheConstants.tenantVersionKey(claims.tenantId());
+        String userKey = AuthScopeCacheConstants.userVersionKey(claims.tenantId(), user.toString());
+        String snapshotKey = AuthScopeCacheConstants.snapshotKey(claims.tenantId(), user.toString(), org.toString());
+        when(valueOps.multiGet(List.of(tenantKey, userKey, snapshotKey)))
+                .thenReturn(Mono.just(Arrays.asList("3", "1", null)));
+        var versions = new AtomicReference<Mono<List<String>>>(Mono.error(new IllegalStateException("复核失败")));
+        when(valueOps.multiGet(List.of(tenantKey, userKey))).thenAnswer(call -> versions.get());
+        serverSnapshot.set(new AuthScopeSnapshot("3:1", true, false, org.toString(), "FIN",
+                DataScopeType.SELF.name(), List.of(), "", List.of("VIEWER"), List.of("menu:chat")));
+
+        // 用同步信号阻塞第一次 HTTP 响应，保证两次订阅都发生在响应返回之前。
+        Sinks.One<Boolean> release = Sinks.one();
+        beforeResponse = () -> release.asMono().block(Duration.ofSeconds(5));
+        var first = resolver.resolveLatestClaims(claims).toFuture();
+        var second = resolver.resolveLatestClaims(claims)
+                .switchIfEmpty(Mono.defer(() -> {
+                    assertEquals(1, serverCalls.get());
+                    verify(valueOps).multiGet(List.of(tenantKey, userKey));
+                    versions.set(Mono.just(List.of("3", "1")));
+                    return resolver.resolveLatestClaims(claims);
+                })).toFuture();
+        assertEquals(Sinks.EmitResult.OK, release.tryEmitValue(true));
+        assertNull(Mono.fromFuture(first).block(Duration.ofSeconds(8)));
+        var recovered = Mono.fromFuture(second).block(Duration.ofSeconds(8));
+        assertNotNull(recovered);
+        assertEquals(List.of("menu:chat"), recovered.permissions());
+        assertEquals(2, serverCalls.get());
     }
 }

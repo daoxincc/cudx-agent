@@ -241,7 +241,8 @@ public class GatewayAuthScopeResolver {
                 .filterWhen(result -> result.isEmpty() || !result.get().active()
                         ? Mono.just(true)
                         : isCurrentVersion(tenantId, claims.userId(), result.get().version()))
-                .doFinally(sig -> inFlightRefreshes.remove(flightKey))
+                // 在 cache 通知订阅者前移除已结束的请求，避免同步重试复用刚失败的结果。
+                .doOnTerminate(() -> inFlightRefreshes.remove(flightKey))
                 .cache();
 
         Mono<Optional<AuthScopeSnapshot>> winner = inFlightRefreshes.putIfAbsent(flightKey, created);
