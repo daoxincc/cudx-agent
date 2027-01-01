@@ -8,6 +8,7 @@ import com.cudx.cloud.admin.enums.PlatformAdminErrorCode;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
 import com.cudx.cloud.admin.service.ModelAdminService;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -46,7 +48,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -406,5 +410,75 @@ class ModelAdminServiceImplTest {
         row.put("max_output_tokens", 0);
         org.junit.jupiter.api.Assertions.assertNull(service.resolveDefaultRuntimeConfigByType(null, "tenant-a").maxOutputTokens());
         assertThrows(BusinessException.class, () -> service.resolveDefaultRuntimeConfigByType(null, " "));
+    }
+
+    /** 同步应与预览一致，保留首条有效记录并按名称识别推理能力。 */
+    @Test
+    void syncNormalizesInventoryBeforeWriting() {
+        UUID id = UuidV7Util.nextId();
+        when(providerMapper.selectOne(any())).thenReturn(buildProvider(id, "OLLAMA", baseUrl + "/sync/"));
+        mockServer.createContext("/sync/api/tags", exchange -> writeJson(exchange, 200, """
+                {"models":[null,{},{"name":42},{"name":" "},{"name":" deepseek-r1 "},
+                {"name":"deepseek-r1","capabilities":["embedding"]},{"name":"vec","capabilities":["EMBEDDING"]}]}
+                """));
+
+        assertEquals(List.of("deepseek-r1", "vec"), service.syncOllamaModels(id));
+        var rows = ArgumentCaptor.forClass(ModelDefinitionEntity.class);
+        verify(definitionMapper, times(2)).insert(rows.capture());
+        var chat = rows.getAllValues().getFirst();
+        assertEquals("deepseek-r1", chat.getModelName());
+        assertEquals("CHAT", chat.getModelType());
+        assertTrue(chat.getSupportsThinking());
+        assertTrue(chat.getSupportsToolCalling());
+        var vector = rows.getAllValues().getLast();
+        assertEquals("vec", vector.getModelName());
+        assertEquals("EMBEDDING", vector.getModelType());
+        assertFalse(vector.getSupportsToolCalling());
+    }
+
+    /** 缺失供应商或服务地址时应在请求前终止。 */
+    @Test
+    void rejectsMissingLocalProviderOrEndpoint() {
+        UUID id = UuidV7Util.nextId();
+        when(providerMapper.selectOne(any())).thenReturn(null, buildProvider(id, "OLLAMA", null),
+                buildProvider(id, "OLLAMA", " "));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            assertEquals("admin.model.local_provider_not_found",
+                    assertThrows(BusinessException.class, () -> service.syncOllamaModels(id)).getMessageCode());
+        }
+    }
+
+    /** 批量导入跳过无效项和重复名称，缺少显示名时回退为规范化模型名。 */
+    @Test
+    void importsOnlyUniqueValidNames() {
+        UUID id = UuidV7Util.nextId();
+        when(providerMapper.selectOne(any())).thenReturn(buildProvider(id, "OLLAMA", baseUrl));
+        assertEquals("admin.model.import_required",
+                assertThrows(BusinessException.class, () -> service.importModels(id, null)).getMessageCode());
+        var commands = java.util.Arrays.asList(null,
+                new ModelAdminService.ImportModelCommand(null, null, "CHAT", false, false),
+                new ModelAdminService.ImportModelCommand(" ", null, "CHAT", false, false),
+                new ModelAdminService.ImportModelCommand(" alpha ", null, "CHAT", true, false),
+                new ModelAdminService.ImportModelCommand("alpha", "重复", "CHAT", false, true),
+                new ModelAdminService.ImportModelCommand("beta", " ", "CHAT", false, true));
+        assertEquals(List.of("alpha", "beta"), service.importModels(id, commands));
+        var rows = ArgumentCaptor.forClass(ModelDefinitionEntity.class);
+        verify(definitionMapper, times(2)).insert(rows.capture());
+        assertEquals(List.of("alpha", "beta"), rows.getAllValues().stream()
+                .map(ModelDefinitionEntity::getDisplayName).toList());
+        assertTrue(rows.getAllValues().getFirst().getSupportsToolCalling());
+        assertFalse(rows.getAllValues().getFirst().getSupportsThinking());
+    }
+
+    /** 非本地协议的响应不得误导入其他类型的模型。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "{\"data\":[{\"id\":\"unexpected\"}]}", "{\"models\":[]}"})
+    void ignoresMissingOrEmptyLocalInventory(String body) {
+        UUID id = UuidV7Util.nextId();
+        when(providerMapper.selectOne(any())).thenReturn(buildProvider(id, "OLLAMA", baseUrl + "/empty"));
+        mockServer.createContext("/empty/api/tags", exchange -> writeJson(exchange, 200, body));
+
+        assertTrue(service.syncOllamaModels(id).isEmpty());
+        verifyNoInteractions(definitionMapper);
     }
 }

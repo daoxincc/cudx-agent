@@ -346,40 +346,29 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .uri(normalized + "/api/tags")
                 .retrieve()
                 .body(Map.class);
-        List<String> synced = new ArrayList<>();
-        if (response != null && response.get("models") instanceof List<?> models) {
-            for (Object item : models) {
-                if (item instanceof Map<?, ?> m && m.get("name") instanceof String name) {
-                    List<String> capabilities = m.get("capabilities") instanceof List<?> caps
-                            ? caps.stream().map(String::valueOf).map(String::toLowerCase).toList()
-                            : List.of();
-                    String lowerName = name.toLowerCase();
-                    String modelType = detectModelType(lowerName, capabilities);
-                    boolean supportsToolCalling = ModelType.CHAT.name().equals(modelType)
-                            && (capabilities.isEmpty() || capabilities.contains("tools"));
-                    boolean supportsThinking = capabilities.contains("thinking");
-
-                    Long count = definitionMapper.selectCount(new LambdaQueryWrapper<ModelDefinitionEntity>()
-                            .eq(ModelDefinitionEntity::getTenantId, tenantId)
-                            .eq(ModelDefinitionEntity::getProviderId, providerId)
-                            .eq(ModelDefinitionEntity::getModelName, name));
-                    if (count == null || count == 0) {
-                        insertModelEntity(tenantId, new SaveModelCommand(
-                                providerId, name, name + " (Ollama)", modelType,
-                                supportsToolCalling, supportsThinking, DEFAULT_CONTEXT_WINDOW,
-                                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, false));
-                    } else {
-                        definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
-                                .eq(ModelDefinitionEntity::getTenantId, tenantId)
-                                .eq(ModelDefinitionEntity::getProviderId, providerId)
-                                .eq(ModelDefinitionEntity::getModelName, name)
-                                .set(ModelDefinitionEntity::getModelType, modelType)
-                                .set(ModelDefinitionEntity::getSupportsToolCalling, supportsToolCalling)
-                                .set(ModelDefinitionEntity::getSupportsThinking, supportsThinking)
-                                .set(ModelDefinitionEntity::getUpdatedAt, OffsetDateTime.now()));
-                    }
-                    synced.add(name);
-                }
+        // 与预览共用名称规范化、去重和能力判定，仅接受本地协议的模型列表。
+        Map<String, RemoteModelItem> models = response != null && response.get("models") instanceof List<?>
+                ? parseRemoteModels(ModelProviderType.OLLAMA.name(), response, Set.of()) : Map.of();
+        for (RemoteModelItem model : models.values()) {
+            String name = model.modelName();
+            Long count = definitionMapper.selectCount(new LambdaQueryWrapper<ModelDefinitionEntity>()
+                    .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                    .eq(ModelDefinitionEntity::getProviderId, providerId)
+                    .eq(ModelDefinitionEntity::getModelName, name));
+            if (count == null || count == 0) {
+                insertModelEntity(tenantId, new SaveModelCommand(
+                        providerId, name, name + " (Ollama)", model.modelType(),
+                        model.supportsToolCalling(), model.supportsThinking(), DEFAULT_CONTEXT_WINDOW,
+                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "CNY", 0, 0, false));
+            } else {
+                definitionMapper.update(new LambdaUpdateWrapper<ModelDefinitionEntity>()
+                        .eq(ModelDefinitionEntity::getTenantId, tenantId)
+                        .eq(ModelDefinitionEntity::getProviderId, providerId)
+                        .eq(ModelDefinitionEntity::getModelName, name)
+                        .set(ModelDefinitionEntity::getModelType, model.modelType())
+                        .set(ModelDefinitionEntity::getSupportsToolCalling, model.supportsToolCalling())
+                        .set(ModelDefinitionEntity::getSupportsThinking, model.supportsThinking())
+                        .set(ModelDefinitionEntity::getUpdatedAt, OffsetDateTime.now()));
             }
         }
         providerMapper.update(new LambdaUpdateWrapper<ModelProviderEntity>()
@@ -388,7 +377,7 @@ public class ModelAdminServiceImpl implements ModelAdminService {
                 .set(ModelProviderEntity::getHealthStatus, ProviderHealthStatus.UP.name())
                 .set(ModelProviderEntity::getLastCheckedAt, OffsetDateTime.now())
                 .set(ModelProviderEntity::getUpdatedAt, OffsetDateTime.now()));
-        return synced;
+        return new ArrayList<>(models.keySet());
     }
 
     /**

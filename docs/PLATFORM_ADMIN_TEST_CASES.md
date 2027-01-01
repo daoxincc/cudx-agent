@@ -6,7 +6,7 @@
 | --- | --- | ---: | --- |
 | PA-01 | AgentAppServiceImpl | 5 | 应用生命周期、授权查询、运行配置合并与权限 |
 | PA-02 | AgentAppTenantIsolation | 8 | 跨租户写入无副作用，禁用应用、私有范围、角色白名单、组织范围、草稿调试与缺少身份时拒绝访问 |
-| PA-03 | ModelAdminServiceImpl | 13 | 供应商与模型维护、探活、批量导入、三类协议的远端发现、去重、异常返回和运行配置 |
+| PA-03 | ModelAdminServiceImpl | 19 | 供应商与模型维护、探活、批量导入、三类协议的远端发现、同步去重与能力标记、无效导入项过滤、异常返回和运行配置 |
 | PA-04 | PromptServiceImpl | 10 | 模板与版本维护、发布、按编码和版本渲染、空值占位符、特殊字符、参数错误和失效元数据 |
 | PA-05 | TokenQuotaServiceImpl、TokenQuotaServiceExtended | 9 | 策略优先级和角色合并、额度查询、工作流费用归属、默认记账值与分页过滤 |
 | PA-06 | PlatformAdminErrorI18n | 1 | 错误码均有中英文翻译 |
@@ -31,4 +31,4 @@ mvn -B test -pl $module -am "-Dtest=$tests" "-Dsurefire.failIfNoSpecifiedTests=f
   "-Dcudx.pg.test.password=$env:TEST_PG_PASSWORD"
 ```
 
-`TEST_PG_URL` 使用 JDBC 地址。省略外部数据库配置时需具备 Docker 环境才能运行实库用例。PA-10 使用独立容器执行完整迁移，不能用局部建表结果替代。核对 Surefire 的跳过数，只有 98 项全部执行并通过才算清单全通过。
+`TEST_PG_URL` 使用 JDBC 地址。省略外部数据库配置时需具备 Docker 环境才能运行实库用例。PA-10 使用独立容器执行完整迁移，不能用局部建表结果替代。核对 Surefire 的跳过数，只有 104 项全部执行并通过才算清单全通过。
