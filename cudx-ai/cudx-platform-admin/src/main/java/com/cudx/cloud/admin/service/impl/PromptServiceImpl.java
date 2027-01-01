@@ -510,8 +510,8 @@ public class PromptServiceImpl implements PromptService {
         StringBuilder sb = new StringBuilder();
         while (m.find()) {
             String key = m.group(1);
-            String val = variables.getOrDefault(key, m.group(0));
-            m.appendReplacement(sb, Matcher.quoteReplacement(val));
+            String val = variables.get(key);
+            m.appendReplacement(sb, Matcher.quoteReplacement(val != null ? val : m.group(0)));
         }
         m.appendTail(sb);
         return sb.toString();

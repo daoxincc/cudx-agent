@@ -27,6 +27,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -217,5 +218,17 @@ class PromptServiceImplTest {
         v.setModelParams("{}");
         v.setCreatedAt(OffsetDateTime.now());
         return v;
+    }
+
+    /** 预览时空值与缺失变量一样保留原占位符，空字符串和特殊字符应按原值替换。 */
+    @Test
+    void previewPreservesNullPlaceholderAndLiteralValues() {
+        Map<String, String> variables = new HashMap<>();
+        variables.put("name", null);
+        variables.put("empty", "");
+        variables.put("path", "$1\\tmp");
+        var preview = service.renderPreview("{{ name }}{{empty}}", "{{path}} {{unknown}}", variables);
+        assertEquals("{{ name }}", preview.get("renderedSystemPrompt"));
+        assertEquals("$1\\tmp {{unknown}}", preview.get("renderedUserPrompt"));
     }
 }
