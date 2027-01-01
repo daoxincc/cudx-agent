@@ -15,38 +15,41 @@ import com.cudx.cloud.integration.mapper.IntEndpointMapper;
 import com.cudx.cloud.integration.mapper.IntInvokeLogMapper;
 import com.cudx.cloud.integration.mapper.IntSystemMapper;
 import com.cudx.cloud.integration.service.impl.IntegrationServiceImpl;
-import org.junit.jupiter.api.AfterEach;
+import com.cudx.cloud.integration.dto.IntegrationLogQuery;
+import com.cudx.cloud.integration.entity.IntInvokeLogEntity;
+import com.cudx.cloud.integration.service.IntegrationService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Transactional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
-import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.mock;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 外部接口集成中心真实 PostgreSQL 18 集成测试：
- * 验证 {@link IntegrationServiceImpl#pageEndpoints(UserContext, EndpointPageQuery)} 在双租户 + 双组织（{@code ORG} / {@code SELF}）
- * 下的真实 SQL 隔离，确保不会跨租户或跨组织泄漏接口定义。
- */
+/** 验证外部端点及日志在双租户与多组织下的真实 SQL 数据隔离。 */
+@Slf4j
+@Import({IntegrationServiceImpl.class, IntegrationSecurityProperties.class})
+@Transactional(rollbackFor = Exception.class)
 @ExtendWith(IntegrationPostgresEnvAvailableCondition.class)
 @SpringBootTest(
         classes = IntegrationPgTestApplication.class,
@@ -58,8 +61,8 @@ import static org.mockito.Mockito.mock;
 )
 class IntegrationServicePostgresIntegrationTest {
 
-    private static final String TENANT_A = "tc_int_pg_a";
-    private static final String TENANT_B = "tc_int_pg_b";
+    private final String tenantA = "it-a-" + UUID.randomUUID();
+    private final String tenantB = "it-b-" + UUID.randomUUID();
 
     private static final String EXTERNAL_URL = System.getProperty("cudx.pg.test.url", "");
     private static final String EXTERNAL_USER = System.getProperty("cudx.pg.test.username", "cudx");
@@ -77,9 +80,18 @@ class IntegrationServicePostgresIntegrationTest {
     private IntInvokeLogMapper logMapper;
 
     @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private IntegrationService integrationService;
+    @MockitoBean
+    private SecretCryptoService crypto;
+    @MockitoBean
+    private AuthResolver authResolver;
+    @MockitoBean
+    private IntegrationGuardService guard;
 
-    private IntegrationServiceImpl integrationService;
+    /**
+     * 检查是否可用外部测试库或容器。
+     * @return 是否具备测试环境
+     */
 
     static boolean isDatabaseAvailable() {
         if (!EXTERNAL_URL.isBlank()) {
@@ -88,10 +100,15 @@ class IntegrationServicePostgresIntegrationTest {
         try {
             return DockerClientFactory.instance().isDockerAvailable();
         } catch (Exception ex) {
+            log.debug("测试容器不可用", ex);
             return false;
         }
     }
 
+    /**
+     * 配置隔离测试库。
+     * @param registry 测试属性注册器
+     */
     @DynamicPropertySource
     static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
         String url;
@@ -122,6 +139,12 @@ class IntegrationServicePostgresIntegrationTest {
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
     }
 
+    /**
+     * 初始化测试表。
+     * @param url 测试库连接地址
+     * @param username 测试账号
+     * @param password 测试密码
+     */
     private static void ensureTablesInitialized(String url, String username, String password) {
         String ddl = """
                 CREATE SCHEMA IF NOT EXISTS integration_center;
@@ -219,45 +242,31 @@ class IntegrationServicePostgresIntegrationTest {
         }
     }
 
+    /** 确保测试使用 Spring 代理的业务实现。 */
     @BeforeEach
     void setUp() {
-        cleanTestData();
-        integrationService = new IntegrationServiceImpl(
-                systemMapper,
-                endpointMapper,
-                logMapper,
-                mock(SecretCryptoService.class),
-                mock(AuthResolver.class),
-                List.of(),
-                new IntegrationSecurityProperties(),
-                mock(IntegrationGuardService.class),
-                new ObjectMapper()
-        );
+        assertTrue(AopUtils.isAopProxy(integrationService));
     }
 
-    @AfterEach
-    void tearDown() {
-        cleanTestData();
-    }
-
+    /** 组织范围和本人范围分别验证可见端点集合。 */
     @Test
     @DisplayName("真实 DB：pageEndpoints 在双租户 + 双组织（ORG / SELF）下严格执行真实 SQL 数据权限过滤")
     void pageEndpoints_enforcesTenantAndOrgAndSelfDataScope() {
         UUID orgA = UuidV7Util.nextId();
         UUID orgB = UuidV7Util.nextId();
-        UUID sysA = insertSystem(TENANT_A, orgA, "sys_a");
-        UUID sysB = insertSystem(TENANT_B, orgA, "sys_b");
+        UUID sysA = insertSystem(tenantA, orgA, "sys_a");
+        UUID sysB = insertSystem(tenantB, orgA, "sys_b");
 
-        UUID epOrgAAlice = insertEndpoint(TENANT_A, orgA, sysA, "ep_a_alice", "u-alice");
-        UUID epOrgABob = insertEndpoint(TENANT_A, orgA, sysA, "ep_a_bob", "u-bob");
-        insertEndpoint(TENANT_A, orgB, sysA, "ep_b_charlie", "u-charlie");
-        insertEndpoint(TENANT_B, orgA, sysB, "ep_tb_alice", "u-alice");
+        UUID epOrgAAlice = insertEndpoint(tenantA, orgA, sysA, "u-alice");
+        UUID epOrgABob = insertEndpoint(tenantA, orgA, sysA, "u-bob");
+        insertEndpoint(tenantA, orgB, sysA, "u-charlie");
+        insertEndpoint(tenantB, orgA, sysB, "u-alice");
 
         IntegrationEndpointQuery query = new IntegrationEndpointQuery(null, null, null, 1, 20);
 
         // ORG 范围管理员（仅可见 orgA）：看到租户 A + orgA 的 2 条，看不到 orgB 与租户 B
         UserContext orgMgr = new UserContext(
-                "u-mgr-a", "mgr_a", TENANT_A,
+                "u-mgr-a", "mgr_a", tenantA,
                 Set.of("ORG_ADMIN"), Set.of("integration:endpoint:list"), false,
                 orgA.toString(), "ORG_A", DataScopeType.ORG, Set.of(orgA.toString())
         );
@@ -268,7 +277,7 @@ class IntegrationServicePostgresIntegrationTest {
 
         // SELF 用户 alice（激活 orgA）：只看到本人在租户 A + orgA 创建的 1 条
         UserContext selfAlice = new UserContext(
-                "u-alice", "alice", TENANT_A,
+                "u-alice", "alice", tenantA,
                 Set.of("USER"), Set.of("integration:endpoint:list"), false,
                 orgA.toString(), "ORG_A", DataScopeType.SELF, Set.of(orgA.toString())
         );
@@ -277,15 +286,22 @@ class IntegrationServicePostgresIntegrationTest {
         assertEquals(epOrgAAlice, selfPage.records().get(0).getId());
     }
 
+    /**
+     * 插入测试系统。
+     * @param tenantId 租户编号
+     * @param orgId 组织编号
+     * @param code 编码前缀
+     * @return 系统编号
+     */
     private UUID insertSystem(String tenantId, UUID orgId, String code) {
         UUID id = UuidV7Util.nextId();
         IntSystemEntity s = new IntSystemEntity();
         s.setId(id);
         s.setTenantId(tenantId);
         s.setOrgId(orgId);
-        s.setSystemCode(code + "_" + id.toString().substring(0, 6));
+        s.setSystemCode(code + "_" + id);
         s.setSystemName("IT-" + code);
-        s.setBaseUrl("https://api.example.com");
+        s.setBaseUrl("http://127.0.0.1");
         s.setDefaultProtocol("REST");
         s.setAuthType("NONE");
         s.setTimeoutMs(5000);
@@ -299,15 +315,23 @@ class IntegrationServicePostgresIntegrationTest {
         return id;
     }
 
-    private UUID insertEndpoint(String tenantId, UUID orgId, UUID systemId, String code, String createdBy) {
+    /**
+     * 插入测试端点。
+     * @param tenantId 租户编号
+     * @param orgId 组织编号
+     * @param systemId 系统编号
+     * @param createdBy 创建者
+     * @return 端点编号
+     */
+    private UUID insertEndpoint(String tenantId, UUID orgId, UUID systemId, String createdBy) {
         UUID id = UuidV7Util.nextId();
         IntEndpointEntity e = new IntEndpointEntity();
         e.setId(id);
         e.setTenantId(tenantId);
         e.setOrgId(orgId);
         e.setSystemId(systemId);
-        e.setEndpointCode(code + "_" + id.toString().substring(0, 6));
-        e.setEndpointName("IT-" + code);
+        e.setEndpointCode("ep_" + id);
+        e.setEndpointName("IT-" + id);
         e.setProtocol("REST");
         e.setHttpMethod("GET");
         e.setPath("/v1/ping");
@@ -322,9 +346,58 @@ class IntegrationServicePostgresIntegrationTest {
         return id;
     }
 
-    private void cleanTestData() {
-        jdbcTemplate.update("DELETE FROM integration_center.int_invoke_log WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
-        jdbcTemplate.update("DELETE FROM integration_center.int_endpoint WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
-        jdbcTemplate.update("DELETE FROM integration_center.int_system WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+    /** 本人可见当前组织或无组织的个人日志，组织管理员还可见同组织他人日志。 */
+    @Test
+    void logScopeAndFailureFilter() {
+        UUID org = UuidV7Util.nextId();
+        UUID own = insertLog(tenantA, org, "u-alice", false);
+        UUID legacy = insertLog(tenantA, null, "alice", false);
+        UUID peer = insertLog(tenantA, org, "bob", false);
+        insertLog(tenantA, null, "bob", false);
+        insertLog(tenantA, org, "alice", true);
+        insertLog(tenantA, UuidV7Util.nextId(), "alice", false);
+        insertLog(tenantB, org, "u-alice", false);
+
+        assertVisibleFailures(org, DataScopeType.SELF, Set.of(own, legacy));
+        assertVisibleFailures(org, DataScopeType.ORG, Set.of(own, legacy, peer));
+    }
+
+    /**
+     * 核对失败日志总数与实际编号集合。
+     * @param org 激活组织
+     * @param scope 数据范围
+     * @param expected 预期日志编号
+     */
+    private void assertVisibleFailures(UUID org, DataScopeType scope, Set<UUID> expected) {
+        UserContext user = new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), false,
+                org.toString(), "ORG_A", scope, Set.of(org.toString()));
+        IntegrationLogQuery query = new IntegrationLogQuery("orders", " rest ", " debug ", false, 1, 20);
+        PageResult<IntInvokeLogEntity> page = integrationService.pageLogs(user, query);
+        assertEquals(expected.size(), page.total());
+        assertEquals(expected, page.records().stream().map(IntInvokeLogEntity::getId)
+                .collect(java.util.stream.Collectors.toSet()));
+    }
+
+    /**
+     * 插入调用记录。
+     * @param tenantId 租户编号
+     * @param orgId 所属组织
+     * @param owner 创建者
+     * @param success 调用结果
+     * @return 日志编号
+     */
+    private UUID insertLog(String tenantId, UUID orgId, String owner, boolean success) {
+        IntInvokeLogEntity entry = new IntInvokeLogEntity();
+        entry.setId(UuidV7Util.nextId());
+        entry.setTenantId(tenantId);
+        entry.setOrgId(orgId);
+        entry.setEndpointCode("orders");
+        entry.setProtocol("REST");
+        entry.setCallerModule("DEBUG");
+        entry.setCreatedBy(owner);
+        entry.setCreatedAt(OffsetDateTime.now());
+        entry.setSuccess(success);
+        logMapper.insert(entry);
+        return entry.getId();
     }
 }
