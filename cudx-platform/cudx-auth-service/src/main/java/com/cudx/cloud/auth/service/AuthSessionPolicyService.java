@@ -1,14 +1,18 @@
 package com.cudx.cloud.auth.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.cudx.cloud.auth.entity.OAuth2RegisteredClientEntity;
 import com.cudx.cloud.auth.enums.AuthErrorCode;
+import com.cudx.cloud.auth.mapper.OAuth2RegisteredClientMapper;
 import com.cudx.cloud.common.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Duration;
+import java.time.OffsetDateTime;
 
 /**
  * 登录会话与 OAuth2 令牌有效期动态策略服务。
@@ -51,20 +55,24 @@ public class AuthSessionPolicyService {
     ) {}
 
     private final RegisteredClientRepository registeredClientRepository;
+    private final OAuth2RegisteredClientMapper clientMapper;
     private final String defaultWebClientId;
 
     /**
      * 构造会话策略服务。
      *
      * @param registeredClientRepository OAuth2 注册客户端仓库
+     * @param clientMapper 客户端策略定向更新接口
      * @param defaultWebClientId         默认 Web 客户端 ID
      */
     public AuthSessionPolicyService(
             RegisteredClientRepository registeredClientRepository,
+            OAuth2RegisteredClientMapper clientMapper,
             @Value("${cudx.oauth2.default-web-client-id:cudx-web}") String defaultWebClientId
     ) {
         this.registeredClientRepository = registeredClientRepository;
-        this.defaultWebClientId = defaultWebClientId;
+        this.clientMapper = clientMapper;
+        this.defaultWebClientId = defaultWebClientId.trim();
     }
 
     /**
@@ -88,27 +96,25 @@ public class AuthSessionPolicyService {
      * @param cmd 策略更新命令
      * @return 更新后的会话策略快照
      */
+    @Transactional(rollbackFor = Exception.class)
     public SessionPolicySnapshot updatePolicy(UpdateSessionPolicyCommand cmd) {
-        RegisteredClient existing = requireWebClient();
         long accessSec = clamp(cmd != null ? cmd.accessTokenTtlSeconds() : null,
                 MIN_ACCESS_TTL_SECONDS, MAX_ACCESS_TTL_SECONDS, DEFAULT_ACCESS_TTL_SECONDS);
         long refreshSec = clamp(cmd != null ? cmd.refreshTokenTtlSeconds() : null,
                 Math.max(MIN_REFRESH_TTL_SECONDS, accessSec), MAX_REFRESH_TTL_SECONDS, DEFAULT_REFRESH_TTL_SECONDS);
 
-        TokenSettings base = existing.getTokenSettings();
-        TokenSettings.Builder builder = base != null
-                ? TokenSettings.withSettings(base.getSettings())
-                : TokenSettings.builder();
-        TokenSettings updatedSettings = builder
-                .accessTokenTimeToLive(Duration.ofSeconds(accessSec))
-                .refreshTokenTimeToLive(Duration.ofSeconds(refreshSec))
-                .build();
-
-        RegisteredClient updatedClient = RegisteredClient.from(existing)
-                .tokenSettings(updatedSettings)
-                .build();
-        registeredClientRepository.save(updatedClient);
-        return new SessionPolicySnapshot(updatedClient.getClientId(), accessSec, refreshSec);
+        // 在同一条语句中检查启用状态并只更新有效期，避免并发覆盖客户端其他配置。
+        int affected = clientMapper.update(new LambdaUpdateWrapper<OAuth2RegisteredClientEntity>()
+                .eq(OAuth2RegisteredClientEntity::getClientId, defaultWebClientId)
+                .eq(OAuth2RegisteredClientEntity::getEnabled, true)
+                .set(OAuth2RegisteredClientEntity::getAccessTokenTtlSeconds, Math.toIntExact(accessSec))
+                .set(OAuth2RegisteredClientEntity::getRefreshTokenTtlSeconds, Math.toIntExact(refreshSec))
+                .set(OAuth2RegisteredClientEntity::getUpdatedAt, OffsetDateTime.now()));
+        if (affected != 1) {
+            // 未找到默认认证客户端配置：{0}
+            throw BusinessException.of(AuthErrorCode.DEFAULT_CLIENT_NOT_FOUND, defaultWebClientId);
+        }
+        return new SessionPolicySnapshot(defaultWebClientId, accessSec, refreshSec);
     }
 
     /**

@@ -1,15 +1,21 @@
 package com.cudx.cloud.auth.pg;
 
-import com.cudx.cloud.auth.mapper.OAuth2AuthorizationConsentMapper;
-import com.cudx.cloud.auth.mapper.OAuth2RegisteredClientMapper;
 import com.cudx.cloud.auth.security.MyBatisAuthorizationConsentService;
 import com.cudx.cloud.auth.security.MyBatisRegisteredClientRepository;
+import com.cudx.cloud.auth.service.AuthSessionPolicyService;
+import com.cudx.cloud.auth.service.AuthSessionPolicyService.SessionPolicySnapshot;
+import com.cudx.cloud.auth.service.AuthSessionPolicyService.UpdateSessionPolicyCommand;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.context.annotation.Import;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,6 +26,7 @@ import org.springframework.security.oauth2.server.authorization.OAuth2Authorizat
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -34,6 +41,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -42,9 +50,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 以及 {@link MyBatisAuthorizationConsentService} 的复合主键精确删除（绝不误删其他用户或其他客户端授权）。
  */
 @ExtendWith(AuthPostgresEnvAvailableCondition.class)
+@Import({MyBatisRegisteredClientRepository.class, MyBatisAuthorizationConsentService.class, AuthSessionPolicyService.class})
 @SpringBootTest(
         classes = AuthPgTestApplication.class,
         properties = {
+                "cudx.oauth2.default-web-client-id=tc_oauth2_client_it_policy",
                 "spring.main.web-application-type=none",
                 "spring.cloud.nacos.config.enabled=false",
                 "spring.cloud.nacos.discovery.enabled=false"
@@ -61,16 +71,21 @@ class AuthCenterPostgresIntegrationTest {
 
     private static PostgreSQLContainer pgContainer;
 
-    @Autowired
-    private OAuth2RegisteredClientMapper clientMapper;
+    private static final String POLICY_CLIENT = TEST_CLIENT_PREFIX + "policy";
 
     @Autowired
-    private OAuth2AuthorizationConsentMapper consentMapper;
+    private AuthSessionPolicyService policyService;
+
+    @Autowired
+    private TransactionTemplate transactions;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
     private MyBatisRegisteredClientRepository clientRepository;
+
+    @Autowired
     private MyBatisAuthorizationConsentService consentService;
 
     static boolean isDatabaseAvailable() {
@@ -164,8 +179,9 @@ class AuthCenterPostgresIntegrationTest {
     @BeforeEach
     void setUp() {
         cleanTestData();
-        clientRepository = new MyBatisRegisteredClientRepository(clientMapper);
-        consentService = new MyBatisAuthorizationConsentService(consentMapper);
+        assertTrue(AopUtils.isAopProxy(policyService));
+        assertTrue(AopUtils.isAopProxy(clientRepository));
+        assertTrue(AopUtils.isAopProxy(consentService));
     }
 
     @AfterEach
@@ -249,5 +265,80 @@ class AuthCenterPostgresIntegrationTest {
                 "DELETE FROM auth_center.oauth2_registered_client WHERE client_id LIKE ?",
                 TEST_CLIENT_PREFIX + "%"
         );
+    }
+
+    /** 建立带有非默认权限及空回调地址的策略测试客户端。 */
+    private void preparePolicyClient() {
+        clientRepository.save(RegisteredClient.withId(UuidV7Util.nextId().toString())
+                .clientId(POLICY_CLIENT)
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .scope("read")
+                .build());
+        jdbcTemplate.update("""
+                UPDATE auth_center.oauth2_registered_client
+                SET redirect_uris = NULL, scopes = 'read, write' WHERE client_id = ?
+                """, POLICY_CLIENT);
+    }
+
+    /** 修改会话策略不得改写回调地址或授权范围。 */
+    @Test
+    void policyOnlyChangesLifetimes() {
+        preparePolicyClient();
+        policyService.updatePolicy(new UpdateSessionPolicyCommand(600L, 7200L));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM auth_center.oauth2_registered_client
+                WHERE client_id = ? AND redirect_uris IS NULL AND scopes = 'read, write'
+                """, Integer.class, POLICY_CLIENT));
+    }
+
+    /**
+     * 校验边界、回退值和两种令牌有效期之间的约束，并从数据库回读。
+     *
+     * @param access 访问秒数
+     * @param refresh 刷新秒数
+     * @param expectedAccess 预期访问秒数
+     * @param expectedRefresh 预期刷新秒数
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "1, 1, 300, 3600",
+            "300, 3600, 300, 3600",
+            "86400, 2592000, 86400, 2592000",
+            "9223372036854775807, 2592001, 86400, 2592000",
+            "9000, 4000, 9000, 9000",
+            "0, -1, 7200, 43200",
+            "86400, , 86400, 86400",
+            ", 10000, 7200, 10000"
+    })
+    void policyRoundTrip(Long access, Long refresh, long expectedAccess, long expectedRefresh) {
+        preparePolicyClient();
+        var expected = new SessionPolicySnapshot(POLICY_CLIENT, expectedAccess, expectedRefresh);
+        assertEquals(expected, policyService.updatePolicy(new UpdateSessionPolicyCommand(access, refresh)));
+        assertEquals(expected, policyService.getPolicy());
+    }
+
+    /** 缺失及停用客户端均不得读取、写入或被策略更新重新启用。 */
+    @Test
+    void policyRequiresEnabledClient() {
+        assertEquals(404, assertThrows(BusinessException.class, policyService::getPolicy).getHttpStatus());
+        assertThrows(BusinessException.class, () -> policyService.updatePolicy(null));
+        preparePolicyClient();
+        jdbcTemplate.update("UPDATE auth_center.oauth2_registered_client SET enabled = FALSE WHERE client_id = ?",
+                POLICY_CLIENT);
+        assertThrows(BusinessException.class, policyService::getPolicy);
+        assertThrows(BusinessException.class, () -> policyService.updatePolicy(null));
+        assertNull(clientRepository.findByClientId(POLICY_CLIENT));
+    }
+
+    /** 外层事务失败后，令牌有效期一并回滚，保留原生效策略。 */
+    @Test
+    void policyRollsBackOnFailure() {
+        preparePolicyClient();
+        var initial = policyService.updatePolicy(new UpdateSessionPolicyCommand(600L, 7200L));
+        assertThrows(IllegalStateException.class, () -> transactions.executeWithoutResult(status -> {
+            assertEquals(new SessionPolicySnapshot(POLICY_CLIENT, 7200, 43200), policyService.updatePolicy(null));
+            throw new IllegalStateException("模拟策略更新后事务失败");
+        }));
+        assertEquals(initial, policyService.getPolicy());
     }
 }

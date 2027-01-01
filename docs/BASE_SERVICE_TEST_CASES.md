@@ -6,7 +6,7 @@
 
 数据库用例使用真实测试库。其他用例按各测试类配置使用模拟依赖或本地 HTTP 服务，未覆盖完整部署环境和真实多节点联调。
 
-本轮使用 JDK 25.0.3，编译目标为 Java 21。69 项全部通过，括号内为各项测试数。去重后共 206 个测试，其中 14 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
+本轮使用 JDK 25.0.3，编译目标为 Java 21。69 项全部通过，括号内为各项测试数。去重后共 217 个测试，其中 25 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
 
 ### 批量复测
 
@@ -47,7 +47,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 | AUTH-08 | 模拟首次启动、缓存命中、并发写入与存储异常 | 按配置初始化或复用，异常走降级路径 | `RsaKeyManagerTest` | 通过（2） |
 | AUTH-09 | 保存和更新客户端，按编号或客户端标识查询 | 区分新增更新，过滤禁用记录与非法编号 | `MyBatisRegisteredClientRepositoryTest` | 通过（2） |
 | AUTH-10 | 新建、更新、查找及移除用户同意记录 | 匹配客户端与用户组合，调用对应持久化操作 | `MyBatisAuthorizationConsentServiceTest` | 通过（2） |
-| AUTH-11 | 实库更新并禁用客户端，移除指定用户的客户端授权同意 | 禁用后查不到，其他组合保持不变 | `AuthCenterPostgresIntegrationTest` | 通过（2） |
+| AUTH-11 | 实库更新和停用客户端、删除授权同意、验证有效期上下限、默认值及事务回滚 | 停用后不可读写，策略只改有效期且刷新时长不短于访问时长，事务失败回滚，授权同意精确删除 | `AuthCenterPostgresIntegrationTest` | 通过（13） |
 | AUTH-12 | 遍历认证错误码 | 中英文消息均非空 | `AuthErrorI18nTest` | 通过（1） |
 | AUTH-13 | 旧授权存在时切换组织 | 保存新授权之后才移除旧授权 | `AuthFacadeServiceImplTest#switchOrg_revokesOldSessionAndIssuesNewTokens` | 通过（1） |
 | AUTH-14 | 切换组织时注入新授权保存异常 | 原授权未移除，未撤销会话，未记成功审计 | `AuthFacadeServiceImplTest#switchOrgKeepsOldSessionOnSaveFailure` | 通过（1） |
