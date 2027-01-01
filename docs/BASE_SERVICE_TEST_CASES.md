@@ -115,7 +115,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 | NTF-01 | 实库重复写同一业务事件，跨用户和跨租户更新已读 | 同一事件返回相同编号，其他收件人未读数不变 | `NotifyServicePostgresIntegrationTest` | 通过（1） |
 | NTF-02 | 重复持久化、模拟分发故障，分页和读删消息 | 幂等与降级符合预期，收件箱读删按条件生效 | `NotifyServiceImplTest` | 通过（3） |
 | NTF-03 | 分页跨越第 206 项，整页后空页并注入死信处理失败 | 游标重置，死信写入失败不确认，后续成功消息独立确认 | `NotifyStreamConsumerTest` | 通过（2） |
-| NTF-04 | 订阅、淘汰、跨租户心跳、推送、销毁连接及模拟消费组缺失 | 连接按生命周期清理，成功落库后确认，空消息与坏消息不确认，缺组后执行重建 | `NotifySseHubAndStreamConsumerTest` | 通过（3） |
+| NTF-04 | 订阅、淘汰、跨租户心跳、推送、销毁连接及模拟消费组缺失 | 先进先出淘汰，按租户推送并仅关闭一次，成功落库后确认，空消息与坏消息不确认，缺组后执行重建 | `NotifySseHubAndStreamConsumerTest` | 通过（3） |
 | NTF-05 | 调用收件箱、推送、全员和指定用户发送入口 | 请求参数与服务调用一致 | `NotifyControllerTest` | 通过（3） |
 | NTF-06 | 遍历通知错误码 | 中英文消息均非空 | `NotifyErrorI18nTest` | 通过（1） |
 

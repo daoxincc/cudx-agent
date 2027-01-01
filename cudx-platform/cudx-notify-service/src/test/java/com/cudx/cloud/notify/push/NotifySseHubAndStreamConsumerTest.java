@@ -42,6 +42,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -64,28 +65,44 @@ class NotifySseHubAndStreamConsumerTest {
 
     @Test
     @DisplayName("NotifySseHub 应支持多连接 FIFO 淘汰、定向推送、空事件安全忽略及销毁回收")
-    void sseHub_subscribeEvictPushAndDestroy() {
-        NotifySseHub hub = new NotifySseHub();
-        try {
-            // 超过单用户上限 8 个连接，触发 FIFO 淘汰最旧连接
-            SseEmitter last = null;
-            for (int i = 0; i < 10; i++) {
-                last = hub.subscribe("default", "u-1", i);
-                assertNotNull(last);
+    void sseHub_subscribeEvictPushAndDestroy() throws Exception {
+        var hub = new NotifySseHub();
+        try (var construction = mockConstruction(SseEmitter.class)) {
+            try {
+                for (int i = 0; i < 10; i++) {
+                    hub.subscribe("default", "u-1", i);
+                }
+                var other = hub.subscribe("other", "u-1", 0);
+                hub.pushToUser(null);
+                hub.pushToUser(new NoticePushEvent("default", null, 0L, null));
+                hub.pushToUser(new NoticePushEvent("default", "offline-user", 1L, null));
+                var item = new NoticeInboxItemVO(
+                        UUID.randomUUID(), UUID.randomUUID(), NoticeCategory.SYSTEM, NoticeLevel.INFO,
+                        "标题", "内容", null, null, null, "s1", "系统", false, null, Map.of(), null);
+                var notice = new NoticePushEvent("default", "u-1", 1L, item);
+                hub.pushToUser(notice);
+
+                // 最旧两条连接在推送前已关闭，只收到连接事件；其他租户也不接收本次推送。
+                assertEquals(11, construction.constructed().size());
+                verify(other).send(any(SseEmitter.SseEventBuilder.class));
+                for (int i = 0; i < 10; i++) {
+                    var emitter = construction.constructed().get(i);
+                    if (i < 2) {
+                        verify(emitter).complete();
+                        verify(emitter).send(any(SseEmitter.SseEventBuilder.class));
+                    } else {
+                        verify(emitter, never()).complete();
+                        var events = org.mockito.ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+                        verify(emitter, times(2)).send(events.capture());
+                        assertTrue(events.getValue().build().stream().anyMatch(data -> notice.equals(data.getData())));
+                    }
+                }
+            } finally {
+                hub.destroy();
             }
-
-            // 忽略空事件与未订阅用户
-            hub.pushToUser(null);
-            hub.pushToUser(new NoticePushEvent("default", null, 0L, null));
-            hub.pushToUser(new NoticePushEvent("default", "offline-user", 1L, null));
-
-            // 推送给在线用户
-            NoticeInboxItemVO item = new NoticeInboxItemVO(
-                    UUID.randomUUID(), UUID.randomUUID(), NoticeCategory.SYSTEM, NoticeLevel.INFO,
-                    "标题", "内容", null, null, null, "s1", "系统", false, null, Map.of(), null);
-            hub.pushToUser(new NoticePushEvent("default", "u-1", 1L, item));
-        } finally {
-            hub.destroy();
+            for (var emitter : construction.constructed()) {
+                verify(emitter).complete();
+            }
         }
     }
 
