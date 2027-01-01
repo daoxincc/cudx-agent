@@ -4,6 +4,7 @@ import com.cudx.cloud.api.job.annotation.CudxJob;
 import com.cudx.cloud.api.job.model.JobContext;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
+import com.cudx.cloud.audit.enums.AuditArchiveStatus;
 import com.cudx.cloud.audit.service.AuditService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,9 +48,18 @@ public class AuditArchiveJobHandler {
         Integer retentionDays = parseRetentionDays(context.getParam());
         context.log("开始执行审计数据冷热分离归档，保留天数参数={}", retentionDays != null ? retentionDays : "默认配置");
         List<AuditArchiveLogEntity> logs = auditService.runArchive(retentionDays, "cudx-job:" + context.getJobCode());
+        // 失败批次也记录候选行数，仅成功批次可计入已归档数量。
+        long failed = logs.stream()
+                .filter(item -> AuditArchiveStatus.FAILED.name().equals(item.getStatus()))
+                .count();
         long totalArchived = logs.stream()
+                .filter(item -> AuditArchiveStatus.SUCCESS.name().equals(item.getStatus()))
                 .mapToLong(item -> item.getRecordCount() != null ? item.getRecordCount() : 0L)
                 .sum();
+        if (failed > 0) {
+            context.log("审计冷热分离归档失败，失败 {} 个批次，已归档 {} 条记录", failed, totalArchived);
+            return JobResult.fail("归档失败，共处理 " + logs.size() + " 个批次，失败 " + failed + " 个批次，归档记录 " + totalArchived + " 条");
+        }
         context.log("审计冷热分离归档完成，生成 {} 条归档批次，累计归档 {} 条记录", logs.size(), totalArchived);
         return JobResult.success("归档完成，共处理 " + logs.size() + " 个批次，归档记录 " + totalArchived + " 条");
     }
