@@ -47,7 +47,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -63,17 +62,14 @@ public class SystemDictServiceImpl implements SystemDictService {
     private static final String CACHE_KEY_PREFIX = "cudx:dict:";
     private static final String VERSION_KEY_PREFIX = "cudx:dict:ver:";
     private static final Duration CACHE_TTL = Duration.ofHours(24);
-    private static final long BYPASS_WINDOW_MS = 60_000L;
     private static final TypeReference<List<DictItemVO>> ITEM_LIST_TYPE = new TypeReference<>() {};
 
     private final SysDictTypeMapper dictTypeMapper;
     private final SysDictItemMapper dictItemMapper;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
     private final ObjectMapper objectMapper;
-    /** 失效失败后的本机短时直查熔断表（tenantId:dictCode -> 截止毫秒时间戳） */
-    private final Map<String, Long> localBypassUntilMs = new ConcurrentHashMap<>();
-    /** 失效失败待后台补偿刷新全新 UUID 版本令牌的字典集合（tenantId:dictCode） */
-    private final Set<String> pendingVersionRefresh = ConcurrentHashMap.newKeySet();
+    /** 待补偿的版本键及失败轮次，补偿成功前本机始终直查数据库。 */
+    private final Map<String, String> pendingVersionRefresh = new ConcurrentHashMap<>();
 
     /**
      * 构造数据字典业务实现。
@@ -365,7 +361,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         String resolvedTenant = StringUtils.hasText(tenantId) ? tenantId.trim() : currentTenant();
         String code = dictCode.trim();
         String localeTag = CudxLocaleSupport.currentLanguageTag();
-        if (isLocalBypassActive(resolvedTenant, code)) {
+        if (pendingVersionRefresh.containsKey(versionKey(resolvedTenant, code))) {
             return loadActiveItemsFromDb(resolvedTenant, code, localeTag);
         }
         String versionToken = resolveOrInitVersionToken(resolvedTenant, code);
@@ -378,7 +374,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         }
         List<DictItemVO> loaded = loadActiveItemsFromDb(resolvedTenant, code, localeTag);
         // 写回缓存时绑定本次读之前获取的 versionToken；若期间写事务已切换至新 UUID 版本令牌，慢读回填绝不会污染新版缓存
-        writeCache(resolvedTenant, localeTag, code, versionToken, loaded);
+        writeCache(cacheKey(resolvedTenant, localeTag, code, versionToken), loaded);
         return loaded;
     }
 
@@ -402,45 +398,56 @@ public class SystemDictServiceImpl implements SystemDictService {
     public int refreshCache() {
         String tenantId = currentTenant();
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
-        if (redis != null) {
-            ScanOptions scanOptions = ScanOptions.scanOptions()
-                    .match(CACHE_KEY_PREFIX + tenantId + ":*")
-                    .count(200)
-                    .build();
-            try (Cursor<String> cursor = redis.scan(scanOptions)) {
-                List<String> batch = new ArrayList<>(200);
-                while (cursor.hasNext()) {
-                    batch.add(cursor.next());
-                    if (batch.size() >= 200) {
-                        redis.delete(batch);
-                        batch.clear();
-                    }
-                }
-                if (!batch.isEmpty()) {
-                    redis.delete(batch);
-                }
-            } catch (Exception ex) {
-                log.warn("清理租户数据字典缓存键失败: tenantId={}, reason={}", tenantId, ex.getMessage());
-            }
+        if (redis == null) {
+            return 0;
         }
+        clearTenantCache(redis, tenantId);
         List<SysDictTypeEntity> activeTypes = dictTypeMapper.selectList(
                 new LambdaQueryWrapper<SysDictTypeEntity>()
                         .eq(SysDictTypeEntity::getTenantId, tenantId)
                         .eq(SysDictTypeEntity::getStatus, EnableStatus.ACTIVE.name()));
         String localeTag = CudxLocaleSupport.currentLanguageTag();
+        int warmed = 0;
         for (SysDictTypeEntity type : activeTypes) {
-            String verToken = UuidV7Util.nextId().toString();
-            if (redis != null) {
-                try {
-                    redis.opsForValue().set(versionKey(tenantId, type.getDictCode()), verToken, CACHE_TTL);
-                } catch (Exception ex) {
-                    log.warn("刷新全量缓存时重置字典版本令牌失败: dictCode={}, reason={}", type.getDictCode(), ex.getMessage());
+            String code = type.getDictCode();
+            String token = rotateVersion(tenantId, code);
+            if (token == null) {
+                continue;
+            }
+            List<DictItemVO> items = loadActiveItemsFromDb(tenantId, code, localeTag);
+            if (writeCache(cacheKey(tenantId, localeTag, code, token), items)) {
+                warmed++;
+            }
+        }
+        return warmed;
+    }
+
+    /**
+     * 分批清理租户旧缓存，扫描失败时仍按字典轮换版本。
+     *
+     * @param redis 缓存客户端
+     * @param tenantId 租户标识
+     */
+    private void clearTenantCache(StringRedisTemplate redis, String tenantId) {
+        ScanOptions scanOptions = ScanOptions.scanOptions()
+                .match(CACHE_KEY_PREFIX + tenantId + ":*")
+                .count(200)
+                .build();
+        try (Cursor<String> cursor = redis.scan(scanOptions)) {
+            List<String> batch = new ArrayList<>(200);
+            while (cursor.hasNext()) {
+                batch.add(cursor.next());
+                if (batch.size() >= 200) {
+                    redis.delete(batch);
+                    batch.clear();
                 }
             }
-            List<DictItemVO> items = loadActiveItemsFromDb(tenantId, type.getDictCode(), localeTag);
-            writeCache(tenantId, localeTag, type.getDictCode(), verToken, items);
+            if (!batch.isEmpty()) {
+                redis.delete(batch);
+            }
+        } catch (Exception ex) {
+            log.warn("清理租户数据字典缓存键失败: tenantId={}, reason={}", tenantId, ex.getMessage());
         }
-        return activeTypes.size();
     }
 
     /**
@@ -607,45 +614,15 @@ public class SystemDictServiceImpl implements SystemDictService {
         if (redis == null) {
             return;
         }
-        for (String composite : new ArrayList<>(pendingVersionRefresh)) {
-            int sep = composite.indexOf(':');
-            if (sep <= 0 || sep >= composite.length() - 1) {
-                pendingVersionRefresh.remove(composite);
-                continue;
-            }
-            String tenantId = composite.substring(0, sep);
-            String dictCode = composite.substring(sep + 1);
+        pendingVersionRefresh.forEach((key, failedToken) -> {
             try {
-                String newToken = UuidV7Util.nextId().toString();
-                redis.opsForValue().set(versionKey(tenantId, dictCode), newToken, CACHE_TTL);
-                pendingVersionRefresh.remove(composite);
-                localBypassUntilMs.remove(composite);
-                log.info("字典缓存版本令牌补偿刷新成功: tenantId={}, dictCode={}", tenantId, dictCode);
+                redis.opsForValue().set(key, UuidV7Util.nextId().toString(), CACHE_TTL);
+                // 只完成本轮补偿，保留并发写入失败产生的新任务。
+                pendingVersionRefresh.remove(key, failedToken);
             } catch (Exception ex) {
-                log.warn("字典缓存版本令牌补偿刷新仍失败: tenantId={}, dictCode={}, err={}",
-                        tenantId, dictCode, ex.getMessage());
+                log.warn("字典缓存版本补偿失败，版本键={}，原因={}", key, ex.getMessage());
             }
-        }
-    }
-
-    /**
-     * 判断指定字典是否处于本机短时直查数据库熔断窗口内（版本切换失败后的兜底保护）。
-     *
-     * @param tenantId 租户标识
-     * @param dictCode 字典编码
-     * @return 处于熔断窗口返回 {@code true}
-     */
-    private boolean isLocalBypassActive(String tenantId, String dictCode) {
-        String key = tenantId + ":" + dictCode;
-        Long until = localBypassUntilMs.get(key);
-        if (until == null) {
-            return false;
-        }
-        if (System.currentTimeMillis() >= until) {
-            localBypassUntilMs.remove(key, until);
-            return false;
-        }
-        return true;
+        });
     }
 
     /**
@@ -707,30 +684,24 @@ public class SystemDictServiceImpl implements SystemDictService {
     }
 
     /**
-     * 将字典项列表写入绑定版本令牌与语言标签的 Redis 缓存键。
+     * 将字典项写入指定版本的语言缓存。
      *
-     * @param tenantId     租户标识
-     * @param localeTag    语言标签
-     * @param dictCode     字典编码
-     * @param versionToken 版本令牌
-     * @param items        字典项列表
+     * @param key 缓存键
+     * @param items 字典项列表
+     * @return 写入成功时返回真
      */
-    private void writeCache(
-            String tenantId,
-            String localeTag,
-            String dictCode,
-            String versionToken,
-            List<DictItemVO> items
-    ) {
+    private boolean writeCache(String key, List<DictItemVO> items) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
-            return;
+            return false;
         }
         try {
             String json = objectMapper.writeValueAsString(items != null ? items : List.of());
-            redis.opsForValue().set(cacheKey(tenantId, localeTag, dictCode, versionToken), json, CACHE_TTL);
+            redis.opsForValue().set(key, json, CACHE_TTL);
+            return true;
         } catch (Exception ex) {
-            log.warn("写入字典项 Redis 缓存失败: dictCode={}, reason={}", dictCode, ex.getMessage());
+            log.warn("写入字典项缓存失败，缓存键={}，原因={}", key, ex.getMessage());
+            return false;
         }
     }
 
@@ -745,42 +716,44 @@ public class SystemDictServiceImpl implements SystemDictService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    doEvictCache(tenantId, dictCode);
+                    rotateVersion(tenantId, dictCode);
                 }
             });
         } else {
-            doEvictCache(tenantId, dictCode);
+            rotateVersion(tenantId, dictCode);
         }
     }
 
     /**
-     * 执行字典版本令牌轮换；若 Redis 写入失败则开启本机短时直查熔断并加入后台补偿队列。
+     * 轮换字典版本，失败后直查数据库并等待后台补偿。
      *
      * @param tenantId 租户标识
      * @param dictCode 字典编码
+     * @return 已发布的版本，失败时返回空值
      */
-    private void doEvictCache(String tenantId, String dictCode) {
+    private String rotateVersion(String tenantId, String dictCode) {
         StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
         if (redis == null) {
-            return;
+            return null;
         }
-        String composite = tenantId + ":" + dictCode;
+        String key = versionKey(tenantId, dictCode);
+        String previous = pendingVersionRefresh.get(key);
+        String token = UuidV7Util.nextId().toString();
         try {
-            // 切换为全新不可复用 UUIDv7 版本令牌，彻底隔离提交前启动的并发慢读回填
-            String newToken = UuidV7Util.nextId().toString();
-            redis.opsForValue().set(versionKey(tenantId, dictCode), newToken, CACHE_TTL);
-            pendingVersionRefresh.remove(composite);
-            localBypassUntilMs.remove(composite);
-        } catch (Exception ex) {
-            log.error("轮换字典缓存版本令牌失败，已开启本机直查熔断并加入后台补偿队列: tenantId={}, dictCode={}, reason={}",
-                    tenantId, dictCode, ex.getMessage());
-            localBypassUntilMs.put(composite, System.currentTimeMillis() + BYPASS_WINDOW_MS);
-            pendingVersionRefresh.add(composite);
-            try {
-                redis.delete(versionKey(tenantId, dictCode));
-            } catch (Exception delEx) {
-                log.warn("兜底删除字典版本令牌键同样失败: dictCode={}, reason={}", dictCode, delEx.getMessage());
+            redis.opsForValue().set(key, token, CACHE_TTL);
+            if (previous != null) {
+                pendingVersionRefresh.remove(key, previous);
             }
+            return token;
+        } catch (Exception ex) {
+            pendingVersionRefresh.put(key, token);
+            log.error("轮换字典版本失败，已加入补偿队列，版本键={}，原因={}", key, ex.getMessage());
+            try {
+                redis.delete(key);
+            } catch (Exception delEx) {
+                log.warn("删除旧版本键失败，版本键={}，原因={}", key, delEx.getMessage());
+            }
+            return null;
         }
     }
 

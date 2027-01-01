@@ -370,4 +370,63 @@ class SystemDictServiceImplTest {
             verify(valueOps, timeout(3000).times(2)).set(eq(key), anyString(), eq(Duration.ofHours(24)));
         }
     }
+
+    /** 只统计真正写入的字典，版本切换失败时本机直查并等待补偿。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void refreshCountsOnlyPublishedItemsAndRetriesFailedVersions() {
+        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(redisTemplate.scan(any(ScanOptions.class))).thenReturn(mock(Cursor.class));
+        var type = buildType(UUID.randomUUID(), "status", false);
+        when(dictTypeMapper.selectList(any())).thenReturn(List.of(type));
+        when(dictTypeMapper.selectOne(any())).thenReturn(type);
+        when(dictItemMapper.selectList(any())).thenReturn(List.of(buildItem(UUID.randomUUID(), "status", "updated")));
+        String key = "cudx:dict:ver:default:status";
+        doThrow(new IllegalStateException("版本写入失败")).doNothing()
+                .when(valueOps).set(eq(key), anyString(), any(Duration.class));
+        assertEquals(0, service.refreshCache());
+        assertEquals("updated", service.listActiveItems("default", "status").getFirst().value());
+        verify(valueOps, never()).get(anyString());
+        service.retryPendingVersionRefreshes();
+        verify(valueOps, times(2)).set(eq(key), anyString(), eq(Duration.ofHours(24)));
+
+        doThrow(new IllegalStateException("缓存写入失败")).doNothing().when(valueOps)
+                .set(org.mockito.ArgumentMatchers.startsWith("cudx:dict:default:"), anyString(), any(Duration.class));
+        assertEquals(0, service.refreshCache());
+        assertEquals(1, service.refreshCache());
+    }
+
+    /** 未配置缓存时没有可预热的目标。 */
+    @Test
+    void refreshWithoutStorageDoesNotLoadItems() {
+        assertEquals(0, service.refreshCache());
+        verify(dictTypeMapper, never()).selectList(any());
+    }
+
+    /** 旧补偿写入完成但尚未返回时发生第二次失败，下一轮仍需补偿新变更。 */
+    @Test
+    void completingRetryKeepsNewerFailure() {
+        var first = buildItem(UUID.randomUUID(), "status", "first");
+        var second = buildItem(UUID.randomUUID(), "status", "second");
+        when(dictItemMapper.selectById(first.getId())).thenReturn(first);
+        when(dictItemMapper.selectById(second.getId())).thenReturn(second);
+        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        String key = "cudx:dict:ver:default:status";
+        doThrow(new IllegalStateException("首次变更失败"))
+                .doAnswer(call -> {
+                    service.deleteItem(second.getId());
+                    return null;
+                })
+                .doThrow(new IllegalStateException("第二次变更失败"))
+                .doNothing().when(valueOps).set(eq(key), anyString(), any(Duration.class));
+
+        service.deleteItem(first.getId());
+        service.retryPendingVersionRefreshes();
+        verify(valueOps, times(3)).set(eq(key), anyString(), any(Duration.class));
+        service.retryPendingVersionRefreshes();
+        service.retryPendingVersionRefreshes();
+        verify(valueOps, times(4)).set(eq(key), anyString(), any(Duration.class));
+    }
 }
