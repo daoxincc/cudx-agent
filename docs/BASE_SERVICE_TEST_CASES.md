@@ -8,6 +8,22 @@
 
 本轮使用 JDK 25.0.3，编译目标为 Java 21。72 项全部通过，括号内为各项测试数。去重后共 240 个测试，其中 32 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
 
+## 覆盖率与待验证场景
+
+按项目 JaCoCo 配置统计，排除启动类、实体、DTO、VO、枚举、常量及配置属性类等。全量复测关闭历史数据追加。测试通过表示已执行的断言成立，覆盖率表示代码被执行的比例，两者均不能证明业务路径完整。
+
+| 服务 | 测试数 | 行覆盖率 | 分支覆盖率 | 方法覆盖率 | 仍需验证的场景 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 认证 | 61 | 83.7% | 68.0% | 83.4% | 授权服务器过滤链与实际配置装配 |
+| 网关 | 34 | 83.3% | 59.7% | 92.3% | 多实例缓存失效和策略同步 |
+| 系统 | 48 | 84.3% | 62.7% | 74.2% | 字典版本刷新重试和管理接口契约 |
+| 通知 | 13 | 88.8% | 75.2% | 83.3% | 真实断网重连及消费节点重启 |
+| 集成 | 42 | 87.6% | 65.9% | 90.6% | 系统管理和调用日志接口契约 |
+| 文件 | 21 | 86.4% | 63.4% | 87.0% | 多节点批量认领、过期租约接管和分享下载 |
+| 审计 | 21 | 88.1% | 58.2% | 77.6% | 跨实例策略缓存一致性和归档控制器 |
+
+以上测试数不包含公共模块的权限拦截器测试。认证和集成的接口测试使用 Spring 托管控制器与真实权限拦截器，业务服务使用模拟对象。文件回收测试使用真实数据库与模拟对象存储，其他节点认领状态由测试写入。实际多节点并发和端到端流程仍需单独验证。
+
 ### 批量复测
 
 使用 PowerShell 7，在当前进程预先设置专用测试库的 `CUDX_PG_TEST_URL`、`CUDX_PG_TEST_USERNAME` 和 `CUDX_PG_TEST_PASSWORD` 环境变量。下面的命令从清单提取模块和测试类，在同一次 Maven 构建中串行执行。Maven 按模块依赖排序，核对脚本按表格顺序逐项输出。
@@ -25,7 +41,7 @@ mvn -B -fae test -pl ($modules -join ',') -am "-Dtest=$($classes -join ',')" `
     "-Dcudx.pg.test.url=$env:CUDX_PG_TEST_URL" "-Dcudx.pg.test.username=$env:CUDX_PG_TEST_USERNAME" `
     "-Dcudx.pg.test.password=$env:CUDX_PG_TEST_PASSWORD"
 $buildExit = $LASTEXITCODE
-./scripts/check-base-reports.ps1 -Since $since
+./scripts/check-base-reports.ps1 -Since $since -Coverage
 if ($buildExit) { throw "Maven 构建失败" }
 ```
 
