@@ -51,6 +51,31 @@ foreach ($line in Get-Content "$root/docs/BASE_SERVICE_TEST_CASES.md" -Encoding 
         $failed += $id
         continue
     }
+    # 参数化用例的名称包含参数签名和序号，按完整名称排重，再按方法名核对源码。
+    $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $methods = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($test in $tests) {
+        $testName = $test.GetAttribute('name')
+        if (!$testName -or !$names.Add($testName)) { throw "$id 测试名称为空或重复 $class $testName" }
+        [void]$methods.Add(($testName -split '\(', 2)[0])
+    }
+    if (!$method) {
+        $sources = @(Get-ChildItem "$root/$module/src/test/java" -Recurse -File -Filter "$class.java")
+        if ($sources.Count -ne 1) { throw "$id 无法定位唯一的测试源文件 $class" }
+        # 当前七个模块使用普通及参数化 JUnit 方法，允许注解与声明间出现其他注解。
+        $pending = $false
+        foreach ($sourceLine in Get-Content -LiteralPath $sources[0].FullName -Encoding UTF8) {
+            if ($sourceLine -cmatch '^\s*@(Parameterized)?Test\b') {
+                if ($pending) { throw "$id 无法识别前一个测试声明 $class" }
+                $pending = $true
+            }
+            if ($pending -and $sourceLine -cmatch '\bvoid\s+(\w+)\s*\(') {
+                $pending = $false
+                if (!$methods.Remove($Matches[1])) { throw "$id 缺少测试方法 $class $($Matches[1])" }
+            }
+        }
+        if ($pending -or $methods.Count) { throw "$id 测试声明与报告不匹配 $class $($methods -join ', ')" }
+    }
     $bad = @($tests | Where-Object { $_.SelectSingleNode('failure|error|skipped') })
     if (!$tests.Count -or $bad.Count) {
         Write-Output "$id 未通过或未执行 $class $method $($bad.name -join ', ')"

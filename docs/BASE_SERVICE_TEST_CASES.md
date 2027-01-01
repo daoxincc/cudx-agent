@@ -14,15 +14,21 @@
 
 | 服务 | 测试数 | 行覆盖率 | 分支覆盖率 | 方法覆盖率 | 仍需验证的场景 |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 认证 | 61 | 83.7% | 68.0% | 83.4% | 授权服务器过滤链与实际配置装配 |
+| 认证 | 61 | 83.8% | 68.5% | 83.4% | 授权服务器过滤链与实际配置装配 |
 | 网关 | 34 | 83.4% | 59.7% | 92.3% | 多实例缓存失效和策略同步 |
 | 系统 | 49 | 85.4% | 63.4% | 74.5% | 跨实例字典刷新和管理接口契约 |
 | 通知 | 13 | 88.8% | 76.0% | 83.3% | 真实断网重连及消费节点重启 |
 | 集成 | 42 | 87.6% | 65.9% | 90.6% | 系统管理和调用日志接口契约 |
 | 文件 | 21 | 86.4% | 63.4% | 87.0% | 多节点批量认领、过期租约接管和分享下载 |
-| 审计 | 22 | 88.1% | 58.2% | 77.6% | 跨实例策略缓存一致性和归档控制器 |
+| 审计 | 22 | 88.2% | 58.4% | 77.9% | 跨实例策略缓存一致性和归档控制器 |
 
 以上测试数不包含公共模块的权限拦截器测试。认证和集成的接口测试使用 Spring 托管控制器与真实权限拦截器，业务服务使用模拟对象。文件回收测试使用真实数据库与模拟对象存储，其他节点认领状态由测试写入。实际多节点并发和端到端流程仍需单独验证。
+
+### 测试执行核对
+
+本轮对照 69 个测试类的 235 个方法与 Surefire 明细。授权策略的一个参数化方法运行 8 组数据，共计 242 次执行。类级核对会拒绝重复的完整用例名、漏跑方法及源码中不存在的结果。方法名按当前 JUnit 普通测试和参数化测试的声明格式识别。若引入动态测试、嵌套类或自定义报告命名，需同步调整核对规则。参数值的业务正确性仍需按场景核验。
+
+本轮以固定种子 20270101 随机排列类和方法，模块仍串行执行。下方命令使用相同种子。单次乱序通过不能排除其他顺序下的共享状态问题。
 
 ### 批量复测
 
@@ -37,6 +43,9 @@ if (!$env:CUDX_PG_TEST_URL -or !$env:CUDX_PG_TEST_USERNAME -or !$env:CUDX_PG_TES
 }
 $since = [datetime]::UtcNow
 mvn -B -fae test -pl ($modules -join ',') -am "-Dtest=$($classes -join ',')" `
+    '-Djunit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random' `
+    '-Djunit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random' `
+    '-Djunit.jupiter.execution.order.random.seed=20270101' `
     "-Djacoco.append=false" "-Dsurefire.failIfNoSpecifiedTests=false" "-Djunit.jupiter.execution.parallel.enabled=false" `
     "-Dcudx.pg.test.url=$env:CUDX_PG_TEST_URL" "-Dcudx.pg.test.username=$env:CUDX_PG_TEST_USERNAME" `
     "-Dcudx.pg.test.password=$env:CUDX_PG_TEST_PASSWORD"
@@ -54,7 +63,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
 | AUTH-01 | 正确、错误、空凭据和生产演示账号登录，切换组织、续签及退出 | 分别验证登录成败及登出审计，续签先保存再移除旧授权，拒绝无效输入和未启用的授权方式，资料或签发失败时停止写入 | `AuthFacadeServiceImplTest` | 通过（12） |
-| AUTH-02 | 传入其他授权方式、缺失参数或带空格的用户名 | 跳过无关请求，拒绝缺参，规范化用户名及范围 | `PasswordGrantAuthenticationConverterTest` | 通过（3） |
+| AUTH-02 | 传入其他授权方式、缺失参数或带空格的用户名 | 跳过无关请求，拒绝任一凭据缺失或空白，保留密码空格，规范化用户名及范围 | `PasswordGrantAuthenticationConverterTest` | 通过（3） |
 | AUTH-03 | 分别使用未授权客户端、无效用户和有效凭据申请令牌 | 拒绝无效请求，成功保存完整授权，签发不完整不保存 | `PasswordGrantAuthenticationProviderTest` | 通过（4） |
 | AUTH-04 | 按用户名或用户与组织加载正常、缺失、禁止访问的用户 | 权限映射正确，异常按场景区分 | `CudxUserDetailsServiceTest` | 通过（3） |
 | AUTH-05 | 用内置测试样本验证受支持格式、空值及未知格式 | 支持的格式按预期比对，拒绝空值和未知格式 | `CudxPasswordEncoderTest` | 通过（3） |
@@ -148,7 +157,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 | --- | --- | --- | --- | --- |
 | FILE-01 | 实库查看文件列表并访问私有和其他租户文件，模拟回收提交回调、失败重试、其他节点认领及新增引用 | 按组织及本人过滤，拒绝越权和公开访问私有文件，回收遵守退避、上限和活跃引用约束 | `FileServicePostgresIntegrationTest` | 通过（7） |
 | FILE-02 | 模拟上传、秒传、预签名确认、下载、删除和超限文件 | 元数据正确，拒绝超限及不满足存储条件的请求 | `FileStorageServiceImplTest` | 通过（4） |
-| FILE-03 | 重复绑定、替换、解绑并批量查询 | 去重分组且排除已删除文件 | `FileBizRelationServiceImplTest` | 通过（3） |
+| FILE-03 | 重复绑定、替换、解绑并批量查询 | 去重后核验写入的文件和排序，先删后建，分组时排除已删除文件 | `FileBizRelationServiceImplTest` | 通过（3） |
 | FILE-04 | 调用管理端及内部文件接口 | 请求参数、服务调用和返回值一致 | `FileControllerTest` | 通过（3） |
 | FILE-05 | 分别使用相同与独立公开地址配置上传限制 | 按配置选择客户端并绑定文件限制 | `MinioPropertiesBindingTest` | 通过（3） |
 | FILE-06 | 遍历文件错误码 | 中英文消息均非空 | `FileErrorI18nTest` | 通过（1） |
