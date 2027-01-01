@@ -29,6 +29,12 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenGenerator;
 
+import tools.jackson.databind.json.JsonMapper;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -280,28 +286,8 @@ class AuthSharedStorageTest {
      * @return 是否成功签发新令牌
      */
     private static boolean attempt(StringRedisTemplate template, String id, String side, Runnable onRead) {
-        var sessions = new OAuth2SessionService(template);
-        var store = new RedisOAuth2AuthorizationService(template, sessions, 600L);
-        var client = RegisteredClient.withId(id).clientId("web")
-                .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN).build();
-        var users = mock(CudxUserDetailsService.class);
-        when(users.loadUserByIdAndOrg(UUID.fromString(id), null, false)).thenAnswer(invocation -> {
-            onRead.run();
-            return new CudxUserDetails(new CudxUserDetails.InitSpec(id, "default", "alice", "测试用户", "hash",
-                    true, true, id, "ORG", "测试组织", "ALL", List.of(id), List.of(), List.of()));
-        });
         String key = id + "-" + side;
-        OAuth2TokenGenerator<OAuth2Token> tokens = context -> {
-            Instant now = Instant.now();
-            if (OAuth2TokenType.REFRESH_TOKEN.equals(context.getTokenType())) {
-                return new OAuth2RefreshToken(key + "-refresh", now, now.plusSeconds(600));
-            }
-            return new Jwt(key + "-access", now, now.plusSeconds(120), Map.of("alg", "RS256"),
-                    Map.of("sub", id, "jti", key));
-        };
-        var facade = new AuthFacadeServiceImpl(new InMemoryRegisteredClientRepository(client), store, tokens,
-                users, mock(PasswordEncoder.class), mock(SystemAuthClient.class), sessions,
-                AuthorizationServerSettings.builder().issuer("https://auth.test").build(), mock(AuditReporter.class), "web");
+        var facade = createFacade(template, id, side, onRead);
         try {
             var result = facade.refresh(id + "-old-refresh");
             assertEquals(key + "-refresh", result.refreshToken());
@@ -323,7 +309,7 @@ class AuthSharedStorageTest {
      * @param side 当前进程名称
      * @param peer 对端进程名称
      */
-    private static void awaitPeer(StringRedisTemplate template, String id, String side, String peer) {
+    static void awaitPeer(StringRedisTemplate template, String id, String side, String peer) {
         String prefix = "cudx:auth:test:" + id + ":";
         template.opsForList().leftPush(prefix + side, "ready");
         template.expire(prefix + side, Duration.ofMinutes(1));
@@ -377,5 +363,118 @@ class AuthSharedStorageTest {
             store.remove(old);
             store.remove(renewed);
         }
+    }
+
+    /**
+     * 为进程内调用与 HTTP 服务共用相同的门面及授权存储配置。
+     *
+     * @param template 本进程的存储连接
+     * @param id 测试用户编号
+     * @param side 节点标识
+     * @param onRead 读到原授权后的同步动作
+     * @return 认证门面
+     */
+    static AuthFacadeServiceImpl createFacade(StringRedisTemplate template, String id, String side, Runnable onRead) {
+        var sessions = new OAuth2SessionService(template);
+        var store = new RedisOAuth2AuthorizationService(template, sessions, 600L);
+        var client = RegisteredClient.withId(id).clientId("web")
+                .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN).build();
+        var users = mock(CudxUserDetailsService.class);
+        when(users.loadUserByIdAndOrg(UUID.fromString(id), null, false)).thenAnswer(invocation -> {
+            onRead.run();
+            return new CudxUserDetails(new CudxUserDetails.InitSpec(id, "default", "alice", "测试用户", "hash",
+                    true, true, id, "ORG", "测试组织", "ALL", List.of(id), List.of(), List.of()));
+        });
+        String key = id + "-" + side;
+        OAuth2TokenGenerator<OAuth2Token> tokens = context -> {
+            Instant now = Instant.now();
+            if (OAuth2TokenType.REFRESH_TOKEN.equals(context.getTokenType())) {
+                return new OAuth2RefreshToken(key + "-refresh", now, now.plusSeconds(600));
+            }
+            return new Jwt(key + "-access", now, now.plusSeconds(120), Map.of("alg", "RS256"),
+                    Map.of("sub", id, "jti", key));
+        };
+        return new AuthFacadeServiceImpl(new InMemoryRegisteredClientRepository(client), store, tokens,
+                users, mock(PasswordEncoder.class), mock(SystemAuthClient.class), sessions,
+                AuthorizationServerSettings.builder().issuer("https://auth.test").build(), mock(AuditReporter.class), "web");
+    }
+
+    /**
+     * 两个独立的 HTTP 服务同时处理相同刷新令牌，验证响应、重放和存储状态。
+     *
+     * @param directory 进程日志与端口文件目录
+     * @throws Exception 启动服务或请求失败
+     */
+    @Test
+    void onlyOneHttpRefreshSucceeds(@TempDir Path directory) throws Exception {
+        var store = new RedisOAuth2AuthorizationService(left, nodeA, 600L);
+        var old = authorization("old");
+        try (var a = new RefreshHttpNode(directory, user, "a", "b");
+             var b = new RefreshHttpNode(directory, user, "b", "a");
+             var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            var firstRequest = request(a.endpoint());
+            var secondRequest = request(b.endpoint());
+            store.save(old);
+            var firstResponse = http.sendAsync(firstRequest, HttpResponse.BodyHandlers.ofString());
+            var secondResponse = http.sendAsync(secondRequest, HttpResponse.BodyHandlers.ofString());
+            var one = firstResponse.get(45, TimeUnit.SECONDS);
+            var two = secondResponse.get(45, TimeUnit.SECONDS);
+            boolean firstWon = one.statusCode() == 200;
+            var success = firstWon ? one : two;
+            assertEquals(200, success.statusCode(), success.body());
+            assertInvalid(firstWon ? two : one);
+
+            String winner = user + (firstWon ? "-a" : "-b");
+            String loser = user + (firstWon ? "-b" : "-a");
+            var json = JsonMapper.shared().readTree(success.body());
+            assertEquals(0, json.required("code").asInt());
+            var data = json.required("data");
+            assertEquals(winner + "-access", data.required("accessToken").asString());
+            assertEquals(winner + "-refresh", data.required("refreshToken").asString());
+            assertEquals("Bearer", data.required("tokenType").asString());
+
+            // 向双方重放旧刷新令牌，确认拒绝后也未影响胜方会话。
+            assertInvalid(http.send(firstRequest, HttpResponse.BodyHandlers.ofString()));
+            assertInvalid(http.send(secondRequest, HttpResponse.BodyHandlers.ofString()));
+            assertNull(store.findById(old.getId()));
+            assertNull(store.findByToken(user + "-old-refresh", OAuth2TokenType.REFRESH_TOKEN));
+            assertNull(store.findByToken(loser + "-refresh", OAuth2TokenType.REFRESH_TOKEN));
+            assertNull(store.findByToken(loser + "-access", OAuth2TokenType.ACCESS_TOKEN));
+            var current = store.findByToken(winner + "-refresh", OAuth2TokenType.REFRESH_TOKEN);
+            assertEquals(current.getId(), store.findByToken(winner + "-access", OAuth2TokenType.ACCESS_TOKEN).getId());
+            assertEquals(Set.of(winner), right.opsForSet().members(OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + user));
+            assertEquals(user, right.opsForValue().get(OAuth2SessionConstants.REDIS_SESSION_PREFIX + winner));
+            assertNull(right.opsForValue().get(OAuth2SessionConstants.REDIS_SESSION_PREFIX + loser));
+        } finally {
+            store.remove(old);
+            for (String side : List.of("a", "b")) {
+                store.remove(store.findByToken(user + "-" + side + "-refresh", OAuth2TokenType.REFRESH_TOKEN));
+                left.delete("cudx:auth:test:" + user + ":" + side);
+            }
+        }
+    }
+
+    /**
+     * 构造携带同一枚原始刷新令牌的请求。
+     *
+     * @param endpoint 当前节点的续签地址
+     * @return 请求对象
+     */
+    private HttpRequest request(URI endpoint) {
+        String body = JsonMapper.shared().writeValueAsString(Map.of("refreshToken", user + "-old-refresh"));
+        return HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(40))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build();
+    }
+
+    /**
+     * 区分业务拒绝与过滤器拒绝，确保失败响应不含令牌。
+     *
+     * @param response 续签失败响应
+     */
+    private void assertInvalid(HttpResponse<String> response) {
+        assertEquals(401, response.statusCode(), response.body());
+        var json = JsonMapper.shared().readTree(response.body());
+        assertEquals(AuthErrorCode.REFRESH_TOKEN_INVALID.messageCode(), json.required("messageCode").asString());
+        assertTrue(json.path("data").isMissingNode() || json.path("data").isNull());
     }
 }
