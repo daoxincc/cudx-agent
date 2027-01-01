@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -32,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -95,7 +96,16 @@ class FileBizRelationServiceImplTest {
         assertEquals(2, result.size());
         assertNotNull(result.get(0).file().publicUrl());
         assertNull(result.get(1).file().publicUrl());
-        verify(relationMapper, times(1)).insert(any(FileBizRelationEntity.class));
+        var inserted = ArgumentCaptor.forClass(FileBizRelationEntity.class);
+        verify(relationMapper).insert(inserted.capture());
+        var row = inserted.getValue();
+        assertEquals("default", row.getTenantId());
+        assertEquals("ORDER", row.getBizType());
+        assertEquals("b1", row.getBizId());
+        assertEquals("ATTACH", row.getBizField());
+        assertEquals(f2, row.getFileId());
+        assertEquals(3, row.getSortOrder());
+        assertEquals("u1", row.getCreatedBy());
     }
 
     @Test
@@ -111,8 +121,13 @@ class FileBizRelationServiceImplTest {
         List<FileBizRelationVO> replaced = service.replaceFiles(
                 new FileBizBindRequest(null, "ORDER", "b1", null, List.of(f1), "u1"));
         assertEquals(1, replaced.size());
-        verify(relationMapper).delete(any());
-        verify(relationMapper).insert(any(FileBizRelationEntity.class));
+        var order = inOrder(relationMapper);
+        var replacement = ArgumentCaptor.forClass(FileBizRelationEntity.class);
+        order.verify(relationMapper).delete(any());
+        order.verify(relationMapper).insert(replacement.capture());
+        assertEquals(f1, replacement.getValue().getFileId());
+        assertEquals("DEFAULT", replacement.getValue().getBizField());
+        assertEquals(0, replacement.getValue().getSortOrder());
 
         when(relationMapper.delete(any())).thenReturn(2);
         long removed = service.unbindFiles(new FileBizUnbindRequest("default", "ORDER", "b1", "ATTACH", List.of(f1)));
