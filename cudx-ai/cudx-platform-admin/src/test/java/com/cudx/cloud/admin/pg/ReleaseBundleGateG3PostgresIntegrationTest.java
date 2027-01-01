@@ -40,11 +40,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -52,10 +48,6 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.Map;
 import java.util.List;
 import java.util.Set;
@@ -91,7 +83,7 @@ import static org.mockito.Mockito.when;
                 "spring.cloud.nacos.discovery.enabled=false"
         }
 )
-class ReleaseBundleGateG3PostgresIntegrationTest {
+class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSupport {
 
     @TestConfiguration
     static class G3TestConfig {
@@ -141,10 +133,8 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
         }
     }
 
-    private static final String TENANT = "tc_g3_pg";
+    private static final String TENANT = "tc_g3_pg_" + UUID.randomUUID();
     private static final String MASTER_KEY = "cudx-g3-pg-test-secret-master-key-32b";
-
-    private static PostgreSQLContainer pgContainer;
 
     @Autowired
     private ModelProviderMapper providerMapper;
@@ -172,165 +162,6 @@ class ReleaseBundleGateG3PostgresIntegrationTest {
     private AiExecutionClient aiExecutionClient;
 
     private ReleaseBundleGateService gateService;
-
-    @DynamicPropertySource
-    static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
-        if (pgContainer == null) {
-            DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
-                    .asCompatibleSubstituteFor("postgres");
-            pgContainer = new PostgreSQLContainer(image)
-                    .withDatabaseName("cudx_admin_g3_it")
-                    .withUsername("cudx")
-                    .withPassword("cudx123456");
-            pgContainer.start();
-        }
-        ensureTablesInitialized(pgContainer.getJdbcUrl(), pgContainer.getUsername(), pgContainer.getPassword());
-        registry.add("spring.datasource.url", pgContainer::getJdbcUrl);
-        registry.add("spring.datasource.username", pgContainer::getUsername);
-        registry.add("spring.datasource.password", pgContainer::getPassword);
-        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-    }
-
-    private static void ensureTablesInitialized(String url, String username, String password) {
-        String ddl = """
-                CREATE SCHEMA IF NOT EXISTS platform_admin;
-
-                CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
-                    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    name              VARCHAR(128) NOT NULL,
-                    provider_type     VARCHAR(32)  NOT NULL,
-                    base_url          VARCHAR(512) NOT NULL,
-                    health_check_path VARCHAR(256),
-                    api_key           VARCHAR(512),
-                    timeout_ms        INT          NOT NULL DEFAULT 30000,
-                    max_retries       INT          NOT NULL DEFAULT 2,
-                    enabled           BOOLEAN      NOT NULL DEFAULT TRUE,
-                    health_status     VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
-                    last_checked_at   TIMESTAMPTZ,
-                    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
-                    id                    UUID           PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id             VARCHAR(64)    NOT NULL DEFAULT 'default',
-                    provider_id           UUID           NOT NULL,
-                    model_name            VARCHAR(128)   NOT NULL,
-                    display_name          VARCHAR(128)   NOT NULL,
-                    model_type            VARCHAR(32)    NOT NULL DEFAULT 'CHAT',
-                    supports_tool_calling BOOLEAN        NOT NULL DEFAULT TRUE,
-                    supports_thinking     BOOLEAN        NOT NULL DEFAULT FALSE,
-                    context_window        INT            NOT NULL DEFAULT 32768,
-                    max_output_tokens     INT,
-                    input_price_per_1k    NUMERIC(12,6)  NOT NULL DEFAULT 0,
-                    output_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
-                    cached_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
-                    currency              VARCHAR(16)    NOT NULL DEFAULT 'CNY',
-                    rate_limit_rpm        INT            NOT NULL DEFAULT 0,
-                    rate_limit_tpm        INT            NOT NULL DEFAULT 0,
-                    is_default            BOOLEAN        NOT NULL DEFAULT FALSE,
-                    enabled               BOOLEAN        NOT NULL DEFAULT TRUE,
-                    config_revision       INTEGER        NOT NULL DEFAULT 1,
-                    created_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
-                    updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW()
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.model_config_snapshot (
-                    id                    UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id             VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    model_definition_id   UUID         NOT NULL,
-                    config_revision       INTEGER      NOT NULL,
-                    provider_id           UUID         NOT NULL,
-                    provider_type         VARCHAR(32)  NOT NULL DEFAULT 'OPENAI_COMPATIBLE',
-                    base_url              VARCHAR(512) NOT NULL DEFAULT '',
-                    api_key_enc           TEXT         NOT NULL DEFAULT '',
-                    model_name            VARCHAR(128) NOT NULL,
-                    model_type            VARCHAR(32)  NOT NULL DEFAULT 'CHAT',
-                    supports_tool_calling BOOLEAN      NOT NULL DEFAULT TRUE,
-                    supports_thinking     BOOLEAN      NOT NULL DEFAULT FALSE,
-                    context_window        INT          NOT NULL DEFAULT 32768,
-                    max_output_tokens     INT,
-                    timeout_ms            INT          NOT NULL DEFAULT 30000,
-                    max_retries           INT          NOT NULL DEFAULT 2,
-                    config_digest         VARCHAR(64)  NOT NULL DEFAULT '',
-                    created_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
-                );
-
-                CREATE UNIQUE INDEX IF NOT EXISTS uk_model_config_snapshot_rev
-                    ON platform_admin.model_config_snapshot (model_definition_id, config_revision);
-
-                CREATE TABLE IF NOT EXISTS platform_admin.release_candidate_bundle (
-                    id                     UUID             PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id              VARCHAR(64)      NOT NULL DEFAULT 'default',
-                    pilot_code             VARCHAR(100)     NOT NULL,
-                    bundle_version         INTEGER          NOT NULL,
-                    agent_app_id           UUID,
-                    agent_app_version_id   UUID,
-                    workflow_definition_id UUID,
-                    workflow_version       INTEGER,
-                    model_definition_id    UUID,
-                    model_snapshot_id      UUID,
-                    model_config_revision  INTEGER,
-                    prompt_snapshot        TEXT             NOT NULL DEFAULT '',
-                    action_contract_digest VARCHAR(64)      NOT NULL DEFAULT '',
-                    bundle_fingerprint     VARCHAR(64)      NOT NULL,
-                    status                 VARCHAR(32)      NOT NULL DEFAULT 'CANDIDATE',
-                    last_eval_run_id       UUID,
-                    eval_pass_rate         DOUBLE PRECISION,
-                    activated_at           TIMESTAMPTZ,
-                    activated_by           VARCHAR(64),
-                    created_by             VARCHAR(64)      NOT NULL DEFAULT 'system',
-                    created_at             TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
-                    updated_at             TIMESTAMPTZ      NOT NULL DEFAULT NOW()
-                );
-
-                CREATE UNIQUE INDEX IF NOT EXISTS uk_release_bundle_pilot_version
-                    ON platform_admin.release_candidate_bundle (tenant_id, pilot_code, bundle_version);
-
-                CREATE UNIQUE INDEX IF NOT EXISTS uk_release_bundle_active_pilot
-                    ON platform_admin.release_candidate_bundle (tenant_id, pilot_code)
-                    WHERE status = 'ACTIVE';
-
-                CREATE TABLE IF NOT EXISTS platform_admin.eval_run (
-                    id                 UUID             PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id          VARCHAR(64)      NOT NULL DEFAULT 'default',
-                    bundle_id          UUID             NOT NULL,
-                    bundle_fingerprint VARCHAR(64)      NOT NULL,
-                    total_cases        INTEGER          NOT NULL DEFAULT 0,
-                    passed_cases       INTEGER          NOT NULL DEFAULT 0,
-                    pass_rate          DOUBLE PRECISION NOT NULL DEFAULT 0,
-                    threshold          DOUBLE PRECISION NOT NULL DEFAULT 0.9,
-                    passed             BOOLEAN          NOT NULL DEFAULT FALSE,
-                    detail_json        JSONB            NOT NULL DEFAULT '[]'::jsonb,
-                    created_by         VARCHAR(64)      NOT NULL DEFAULT 'system',
-                    created_at         TIMESTAMPTZ      NOT NULL DEFAULT NOW()
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.agent_trace_receipt (
-                    id                  UUID        PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id           VARCHAR(64) NOT NULL DEFAULT 'default',
-                    trace_id            VARCHAR(64) NOT NULL,
-                    run_id              VARCHAR(64) NOT NULL DEFAULT '',
-                    bundle_id           UUID,
-                    agent_version_id    UUID,
-                    model_snapshot_id   UUID,
-                    action_id           UUID,
-                    external_receipt_id VARCHAR(128),
-                    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                );
-
-                CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_trace_receipt_trace
-                    ON platform_admin.agent_trace_receipt (tenant_id, trace_id);
-                """;
-        try (Connection conn = DriverManager.getConnection(url, username, password);
-             Statement stmt = conn.createStatement()) {
-            stmt.execute(ddl);
-        } catch (SQLException ex) {
-            throw new IllegalStateException("初始化 G3 测试表结构失败", ex);
-        }
-    }
 
     @BeforeEach
     void setUp() {

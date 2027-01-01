@@ -1,8 +1,8 @@
 package com.cudx.cloud.admin.migration;
 
-import com.cudx.cloud.admin.pg.PlatformAdminPostgresEnvAvailableCondition;
+import org.testcontainers.DockerClientFactory;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.testcontainers.containers.Container;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 3. 重复执行 {@code deploy/postgres/init.sql} 幂等成功；
  * 4. 迁移脚本出错时 {@code ON_ERROR_STOP=1 --single-transaction} 返回非零退出码并整体回滚。
  */
-@ExtendWith(PlatformAdminPostgresEnvAvailableCondition.class)
+@EnabledIf(value = "dockerAvailable", disabledReason = "完整迁移测试需要独立容器与 psql")
 class DatabaseMigrationPostgresIntegrationTest {
 
     private static final Path REPO_ROOT = Path.of("").toAbsolutePath().getParent().getParent();
@@ -157,5 +157,14 @@ class DatabaseMigrationPostgresIntegrationTest {
                 assertEquals(0, rs.getInt(1), "single-transaction must roll back earlier DDL on failure");
             }
         }
+    }
+
+    /**
+     * 迁移用例会重建数据库结构，不能复用外部测试库。
+     *
+     * @return 本机是否能启动独立容器
+     */
+    static boolean dockerAvailable() {
+        return DockerClientFactory.instance().isDockerAvailable();
     }
 }

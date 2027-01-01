@@ -7,12 +7,10 @@ import com.cudx.cloud.admin.entity.AiTokenUsageLedgerEntity;
 import com.cudx.cloud.admin.entity.ModelDefinitionEntity;
 import com.cudx.cloud.admin.entity.ModelProviderEntity;
 import com.cudx.cloud.admin.mapper.AgentAppMapper;
-import com.cudx.cloud.admin.mapper.AgentAppVersionAssetMapper;
 import com.cudx.cloud.admin.mapper.AgentAppVersionMapper;
 import com.cudx.cloud.admin.mapper.AiTokenUsageLedgerMapper;
 import com.cudx.cloud.admin.mapper.ModelDefinitionMapper;
 import com.cudx.cloud.admin.mapper.ModelProviderMapper;
-import com.cudx.cloud.admin.mapper.RoleAssetGrantMapper;
 import com.cudx.cloud.admin.service.PromptService;
 import com.cudx.cloud.admin.service.impl.AgentAppServiceImpl;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -25,21 +23,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
-import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -50,7 +41,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 /**
  * AI 平台治理服务真实 PostgreSQL 18 集成测试：
@@ -59,6 +49,7 @@ import static org.mockito.Mockito.mock;
  * 3. 验证 {@code ai_token_usage_ledger} 的 {@code ON CONFLICT ... DO UPDATE} 原子累加与租户隔离。
  */
 @ExtendWith(PlatformAdminPostgresEnvAvailableCondition.class)
+@Import(AgentAppServiceImpl.class)
 @SpringBootTest(
         classes = PlatformAdminPgTestApplication.class,
         properties = {
@@ -67,16 +58,10 @@ import static org.mockito.Mockito.mock;
                 "spring.cloud.nacos.discovery.enabled=false"
         }
 )
-class PlatformAdminPostgresIntegrationTest {
+class PlatformAdminPostgresIntegrationTest extends PlatformAdminPostgresSupport {
 
-    private static final String TENANT_A = "tc_admin_pg_a";
-    private static final String TENANT_B = "tc_admin_pg_b";
-
-    private static final String EXTERNAL_URL = System.getProperty("cudx.pg.test.url", "");
-    private static final String EXTERNAL_USER = System.getProperty("cudx.pg.test.username", "cudx");
-    private static final String EXTERNAL_PASS = System.getProperty("cudx.pg.test.password", "cudx123456");
-
-    private static PostgreSQLContainer pgContainer;
+    private static final String TENANT_A = "tc_admin_pg_a_" + UuidV7Util.nextId();
+    private static final String TENANT_B = "tc_admin_pg_b_" + UuidV7Util.nextId();
 
     @Autowired
     private AgentAppMapper appMapper;
@@ -84,11 +69,8 @@ class PlatformAdminPostgresIntegrationTest {
     @Autowired
     private AgentAppVersionMapper versionMapper;
 
-    @Autowired
-    private AgentAppVersionAssetMapper versionAssetMapper;
-
-    @Autowired
-    private RoleAssetGrantMapper grantMapper;
+    @MockitoBean
+    private PromptService promptService;
 
     @Autowired
     private ModelProviderMapper providerMapper;
@@ -102,201 +84,14 @@ class PlatformAdminPostgresIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
     private AgentAppServiceImpl agentAppService;
-
-    static boolean isDatabaseAvailable() {
-        if (!EXTERNAL_URL.isBlank()) {
-            return true;
-        }
-        try {
-            return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Exception ex) {
-            return false;
-        }
-    }
-
-    @DynamicPropertySource
-    static void registerDatasourceProperties(DynamicPropertyRegistry registry) {
-        String url;
-        String username;
-        String password;
-        if (!EXTERNAL_URL.isBlank()) {
-            url = EXTERNAL_URL;
-            username = EXTERNAL_USER;
-            password = EXTERNAL_PASS;
-        } else {
-            if (pgContainer == null) {
-                DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg18")
-                        .asCompatibleSubstituteFor("postgres");
-                pgContainer = new PostgreSQLContainer(image)
-                        .withDatabaseName("cudx_admin_pg_it")
-                        .withUsername("cudx")
-                        .withPassword("cudx123456");
-                pgContainer.start();
-            }
-            url = pgContainer.getJdbcUrl();
-            username = pgContainer.getUsername();
-            password = pgContainer.getPassword();
-        }
-        ensureTablesInitialized(url, username, password);
-        registry.add("spring.datasource.url", () -> url);
-        registry.add("spring.datasource.username", () -> username);
-        registry.add("spring.datasource.password", () -> password);
-        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
-    }
-
-    private static void ensureTablesInitialized(String url, String username, String password) {
-        String ddl = """
-                CREATE SCHEMA IF NOT EXISTS platform_admin;
-
-                CREATE TABLE IF NOT EXISTS platform_admin.agent_app (
-                    id                   UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id            VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    org_id               UUID,
-                    app_code             VARCHAR(128) NOT NULL,
-                    name                 VARCHAR(128) NOT NULL,
-                    icon                 VARCHAR(64)  NOT NULL DEFAULT 'Cpu',
-                    description          TEXT         NOT NULL DEFAULT '',
-                    mode                 VARCHAR(32)  NOT NULL DEFAULT 'REACT',
-                    visibility           VARCHAR(32)  NOT NULL DEFAULT 'TENANT',
-                    published_version_id UUID,
-                    status               VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE',
-                    created_by           VARCHAR(64)  NOT NULL DEFAULT 'system',
-                    created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    UNIQUE (tenant_id, app_code)
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version (
-                    id                     UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id              VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    app_id                 UUID         NOT NULL,
-                    version_no             INT          NOT NULL DEFAULT 0,
-                    is_draft               BOOLEAN      NOT NULL DEFAULT TRUE,
-                    model_definition_id    UUID,
-                    prompt_version_id      UUID,
-                    system_prompt_override TEXT         NOT NULL DEFAULT '',
-                    tool_ids               JSONB        NOT NULL DEFAULT '[]'::jsonb,
-                    mcp_server_ids         JSONB        NOT NULL DEFAULT '[]'::jsonb,
-                    skill_names            JSONB        NOT NULL DEFAULT '[]'::jsonb,
-                    kb_ids                 JSONB        NOT NULL DEFAULT '[]'::jsonb,
-                    memory_config          JSONB        NOT NULL DEFAULT '{"enabled":true,"rollingSummary":true,"longTermMemory":true}'::jsonb,
-                    guardrail_config       JSONB        NOT NULL DEFAULT '{"webSearchEnabled":false}'::jsonb,
-                    graph_dsl              JSONB        NOT NULL DEFAULT '{}'::jsonb,
-                    opening_statement      TEXT         NOT NULL DEFAULT '',
-                    suggested_questions    JSONB        NOT NULL DEFAULT '[]'::jsonb,
-                    published_at           TIMESTAMPTZ,
-                    created_by             VARCHAR(64)  NOT NULL DEFAULT 'system',
-                    created_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    updated_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW()
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.agent_app_version_asset (
-                    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    app_id     UUID         NOT NULL,
-                    version_id UUID         NOT NULL,
-                    asset_type VARCHAR(32)  NOT NULL,
-                    asset_id   VARCHAR(128) NOT NULL,
-                    sort_order INT          NOT NULL DEFAULT 0,
-                    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    CONSTRAINT uk_agent_app_version_asset UNIQUE (version_id, asset_type, asset_id)
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.role_asset_grant (
-                    id         UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id  VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    role_code  VARCHAR(64)  NOT NULL,
-                    asset_type VARCHAR(32)  NOT NULL,
-                    asset_id   VARCHAR(128) NOT NULL,
-                    created_by VARCHAR(64)  NOT NULL DEFAULT 'system',
-                    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    UNIQUE (tenant_id, role_code, asset_type, asset_id)
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.model_provider (
-                    id                UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id         VARCHAR(64)  NOT NULL DEFAULT 'default',
-                    name              VARCHAR(128) NOT NULL,
-                    provider_type     VARCHAR(32)  NOT NULL,
-                    base_url          VARCHAR(512) NOT NULL,
-                    health_check_path VARCHAR(256),
-                    api_key           VARCHAR(512),
-                    extra_headers     JSONB        NOT NULL DEFAULT '{}'::jsonb,
-                    timeout_ms        INT          NOT NULL DEFAULT 30000,
-                    max_retries       INT          NOT NULL DEFAULT 2,
-                    enabled           BOOLEAN      NOT NULL DEFAULT TRUE,
-                    health_status     VARCHAR(32)  NOT NULL DEFAULT 'UNKNOWN',
-                    last_checked_at   TIMESTAMPTZ,
-                    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.model_definition (
-                    id                    UUID           PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id             VARCHAR(64)    NOT NULL DEFAULT 'default',
-                    provider_id           UUID           NOT NULL,
-                    model_name            VARCHAR(128)   NOT NULL,
-                    display_name          VARCHAR(128)   NOT NULL,
-                    model_type            VARCHAR(32)    NOT NULL DEFAULT 'CHAT',
-                    supports_tool_calling BOOLEAN        NOT NULL DEFAULT TRUE,
-                    supports_thinking     BOOLEAN        NOT NULL DEFAULT FALSE,
-                    context_window        INT            NOT NULL DEFAULT 32768,
-                    max_output_tokens     INT,
-                    default_params        JSONB          NOT NULL DEFAULT '{}'::jsonb,
-                    input_price_per_1k    NUMERIC(12,6)  NOT NULL DEFAULT 0,
-                    output_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
-                    cached_price_per_1k   NUMERIC(12,6)  NOT NULL DEFAULT 0,
-                    currency              VARCHAR(16)    NOT NULL DEFAULT 'CNY',
-                    rate_limit_rpm        INT            NOT NULL DEFAULT 0,
-                    rate_limit_tpm        INT            NOT NULL DEFAULT 0,
-                    is_default            BOOLEAN        NOT NULL DEFAULT FALSE,
-                    enabled               BOOLEAN        NOT NULL DEFAULT TRUE,
-                    config_revision       INTEGER        NOT NULL DEFAULT 1,
-                    created_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
-                    updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW()
-                );
-
-                CREATE TABLE IF NOT EXISTS platform_admin.ai_token_usage_ledger (
-                    id                UUID           PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id         VARCHAR(64)    NOT NULL DEFAULT 'default',
-                    usage_scene       VARCHAR(16)    NOT NULL,
-                    owner_type        VARCHAR(16)    NOT NULL,
-                    owner_id          VARCHAR(128)   NOT NULL,
-                    owner_name        VARCHAR(128)   NOT NULL DEFAULT '',
-                    period_type       VARCHAR(16)    NOT NULL,
-                    period_key        VARCHAR(16)    NOT NULL,
-                    prompt_tokens     BIGINT         NOT NULL DEFAULT 0,
-                    completion_tokens BIGINT         NOT NULL DEFAULT 0,
-                    cached_tokens     BIGINT         NOT NULL DEFAULT 0,
-                    total_tokens      BIGINT         NOT NULL DEFAULT 0,
-                    estimated_cost    NUMERIC(12, 6) NOT NULL DEFAULT 0,
-                    request_count     INTEGER        NOT NULL DEFAULT 0,
-                    warned            BOOLEAN        NOT NULL DEFAULT FALSE,
-                    updated_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
-                    UNIQUE (tenant_id, usage_scene, owner_type, owner_id, period_type, period_key)
-                );
-                """;
-        try (Connection conn = DriverManager.getConnection(url, username, password);
-             Statement stmt = conn.createStatement()) {
-            stmt.execute(ddl);
-        } catch (SQLException ex) {
-            throw new IllegalStateException("初始化 AI 平台治理测试表结构失败", ex);
-        }
-    }
 
     @BeforeEach
     void setUp() {
         UserContextHolder.clear();
         cleanTestData();
-        agentAppService = new AgentAppServiceImpl(
-                appMapper,
-                versionMapper,
-                versionAssetMapper,
-                mock(PromptService.class),
-                grantMapper,
-                new ObjectMapper()
-        );
+        assertTrue(AopUtils.isAopProxy(agentAppService), "应用服务必须使用事务代理");
     }
 
     @AfterEach
