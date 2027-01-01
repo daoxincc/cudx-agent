@@ -2,7 +2,7 @@
 
 本轮覆盖七个服务。每个编号对应一个测试类或一个重点方法，按编号核对结果。类级用例包含该类全部测试，AUTH-13 至 AUTH-15 是 AUTH-01 的独立检查点，汇总时只计一次。
 
-在仓库根目录使用 Java 21、Maven 和隔离的 PostgreSQL 18 测试实例。通过 JVM 属性 `cudx.pg.test.url`、`cudx.pg.test.username`、`cudx.pg.test.password` 指定测试库，禁止连接业务库。按下方模块及入口替换占位符，执行 `mvn -B test -pl <模块> -am "-Dtest=<测试入口>" "-Dsurefire.failIfNoSpecifiedTests=false"`。逐项核对本次生成的 Surefire XML，缺报告、失败、错误或跳过均不算通过。
+在仓库根目录使用 Java 21、Maven 和隔离的 PostgreSQL 18 测试实例。通过 JVM 属性 `cudx.pg.test.url`、`cudx.pg.test.username`、`cudx.pg.test.password` 指定测试库，禁止连接业务库。按下方模块及入口替换占位符，执行 `mvn -B test -pl <模块> -am "-Dtest=<测试入口>" "-Dsurefire.failIfNoSpecifiedTests=false"`。逐项核对本次生成的 Surefire XML，缺报告、执行数量少于清单记录、失败、错误或跳过均不算通过。
 
 数据库用例使用真实测试库。其他用例按各测试类配置使用模拟依赖或本地 HTTP 服务，未覆盖完整部署环境和真实多节点联调。
 

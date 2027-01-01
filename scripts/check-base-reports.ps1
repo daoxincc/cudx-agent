@@ -20,13 +20,14 @@ foreach ($line in Get-Content "$root/docs/BASE_SERVICE_TEST_CASES.md" -Encoding 
     if ($line -notmatch '^\| ([A-Z]+-\d+) \|') { continue }
     $id = $Matches[1]
     if ($CaseId -and $CaseId -ne $id) { continue }
-    if ($seen.ContainsKey($id) -or !$module -or $line -notmatch '\| `(\w+Test)(?:#(\w+))?` \|') {
+    if ($seen.ContainsKey($id) -or !$module -or $line -notmatch '\| `(\w+Test)(?:#(\w+))?` \| 通过（(\d+)） \|\s*$') {
         throw "用例编号重复或格式错误 $id"
     }
     $seen[$id] = $true
     $modules[$module] = $true
     $class = $Matches[1]
     $method = $Matches[2]
+    $expected = [int]$Matches[3]
     if (!$method) {
         $key = "$module/$class"
         if ($classes.ContainsKey($key)) { throw "重复统计测试类 $key" }
@@ -44,6 +45,12 @@ foreach ($line in Get-Content "$root/docs/BASE_SERVICE_TEST_CASES.md" -Encoding 
     $xml.Load($reports[0].FullName)
     $tests = @($xml.SelectNodes('/testsuite/testcase') |
         Where-Object { !$method -or $_.name -ceq $method })
+    # 单独运行某个方法也会生成类级报告，不能据此判定整个类通过。
+    if ($tests.Count -lt $expected) {
+        Write-Output "$id 执行数量不足 $class $method，清单要求 $expected，实际 $($tests.Count)"
+        $failed += $id
+        continue
+    }
     $bad = @($tests | Where-Object { $_.SelectSingleNode('failure|error|skipped') })
     if (!$tests.Count -or $bad.Count) {
         Write-Output "$id 未通过或未执行 $class $method $($bad.name -join ', ')"
