@@ -237,6 +237,10 @@ public class GatewayAuthScopeResolver {
                     log.warn("从 {} 刷新动态权限快照失败：{}", targetUri, ex.getMessage());
                     return Mono.just(Optional.empty());
                 })
+                // 在共享回源结果前复核版本，避免响应传输期间的撤销被旧快照覆盖。
+                .filterWhen(result -> result.isEmpty() || !result.get().active()
+                        ? Mono.just(true)
+                        : isCurrentVersion(tenantId, claims.userId(), result.get().version()))
                 .doFinally(sig -> inFlightRefreshes.remove(flightKey))
                 .cache();
 
@@ -355,5 +359,26 @@ public class GatewayAuthScopeResolver {
      */
     private long clampTimeout(long rawMs) {
         return Math.max(MIN_TIMEOUT_MS, Math.min(rawMs, MAX_TIMEOUT_MS));
+    }
+
+    /**
+     * 核对回源快照与当前租户、用户组合版本。明确过期或无法复核时拒绝本次请求。
+     *
+     * @param tenantId 规范化租户编号
+     * @param userId 用户编号
+     * @param version 回源快照版本
+     * @return 是否可应用该快照
+     */
+    private Mono<Boolean> isCurrentVersion(String tenantId, String userId, String version) {
+        return redisTemplate.opsForValue()
+                .multiGet(List.of(AuthScopeCacheConstants.tenantVersionKey(tenantId),
+                        AuthScopeCacheConstants.userVersionKey(tenantId, userId)))
+                .timeout(redisTimeout)
+                .map(values -> values.size() == 2
+                        && AuthScopeCacheConstants.composeVersion(values.get(0), values.get(1)).equals(version))
+                .onErrorResume(ex -> {
+                    log.warn("复核动态权限快照版本失败，拒绝本次请求，用户编号={}", userId, ex);
+                    return Mono.just(false);
+                });
     }
 }

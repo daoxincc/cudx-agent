@@ -1,6 +1,7 @@
 package com.cudx.cloud.gateway.security;
 
 import com.cudx.cloud.common.api.R;
+import com.cudx.cloud.common.exception.CommonErrorCode;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.security.AuthScopeCacheConstants;
 import com.cudx.cloud.common.security.AuthScopeSnapshot;
@@ -12,11 +13,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cloud.client.loadbalancer.reactive.ReactorLoadBalancerExchangeFilterFunction;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpStatus;
 import org.springframework.data.redis.core.ReactiveValueOperations;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -70,6 +75,7 @@ class GatewayAuthScopeResolverTest {
     private final AtomicReference<AuthScopeSnapshot> serverSnapshot = new AtomicReference<>();
     private final AtomicInteger serverCalls = new AtomicInteger();
 
+    private volatile Runnable beforeResponse;
     private GatewayAuthScopeResolver resolver;
     private ReactorLoadBalancerExchangeFilterFunction passthroughLb;
     private String scopeUri;
@@ -83,6 +89,9 @@ class GatewayAuthScopeResolverTest {
         mockSystemServer.createContext("/api/v1/system/internal/auth/scope-snapshot", exchange -> {
             serverCalls.incrementAndGet();
             AuthScopeSnapshot snap = serverSnapshot.get();
+            if (beforeResponse != null) {
+                beforeResponse.run();
+            }
             byte[] body = objectMapper.writeValueAsString(R.ok(snap)).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
@@ -163,6 +172,7 @@ class GatewayAuthScopeResolverTest {
         String tenantKey = AuthScopeCacheConstants.tenantVersionKey("tenant-1");
         String userKey = AuthScopeCacheConstants.userVersionKey("tenant-1", userId.toString());
         String snapKey = AuthScopeCacheConstants.snapshotKey("tenant-1", userId.toString(), orgId.toString());
+        when(valueOps.multiGet(List.of(tenantKey, userKey))).thenReturn(Mono.just(List.of("2", "0")));
         when(valueOps.multiGet(List.of(tenantKey, userKey, snapKey)))
                 .thenReturn(Mono.just(List.of("2", "0", objectMapper.writeValueAsString(staleSnapshot))));
 
@@ -214,6 +224,7 @@ class GatewayAuthScopeResolverTest {
         String tenantKey = AuthScopeCacheConstants.tenantVersionKey("tenant-1");
         String userKey = AuthScopeCacheConstants.userVersionKey("tenant-1", userId.toString());
         String snapKey = AuthScopeCacheConstants.snapshotKey("tenant-1", userId.toString(), activeOrgId.toString());
+        when(valueOps.multiGet(List.of(tenantKey, userKey))).thenReturn(Mono.just(List.of("1", "0")));
         when(valueOps.multiGet(List.of(tenantKey, userKey, snapKey)))
                 .thenReturn(Mono.just(Arrays.asList("1", "0", null)));
         when(jwtVerifier.verify("big-org-jwt")).thenReturn(Mono.just(jwtClaims));
@@ -289,5 +300,92 @@ class GatewayAuthScopeResolverTest {
                 allowedOrgIds,
                 ""
         );
+    }
+
+    /** 系统服务生成响应后用户版本发生变化，两个节点都应拒绝旧权限。 */
+    @Test
+    @EnabledIfSystemProperty(named = "cudx.redis.test.port", matches = "[1-9][0-9]{0,4}")
+    void bothGatewaysRejectSnapshotRevokedDuringRefresh() {
+        int port = Integer.parseInt(System.getProperty("cudx.redis.test.port"));
+        var first = new LettuceConnectionFactory("127.0.0.1", port);
+        var second = new LettuceConnectionFactory("127.0.0.1", port);
+        UUID user = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        var claims = buildClaims(user, org, DataScopeType.ALL.name(), List.of());
+        String version = AuthScopeCacheConstants.userVersionKey(claims.tenantId(), user.toString());
+        String snapshot = AuthScopeCacheConstants.snapshotKey(claims.tenantId(), user.toString(), org.toString());
+        first.afterPropertiesSet();
+        second.afterPropertiesSet();
+        var writer = new StringRedisTemplate(second);
+        try {
+            var props = new OAuth2JwtProperties();
+            props.setSystemScopeUri(scopeUri);
+            props.setDynamicScopeEnabled(true);
+            props.setScopeRefreshFailOpen(true);
+            props.setSessionRedisTimeoutMs(3000);
+            var a = new GatewayAuthScopeResolver(passthroughLb, new ReactiveStringRedisTemplate(first), props, objectMapper);
+            var b = new GatewayAuthScopeResolver(passthroughLb, new ReactiveStringRedisTemplate(second), props, objectMapper);
+            when(jwtVerifier.verify("test-session")).thenReturn(Mono.just(claims));
+            writer.opsForValue().set(version, "1", Duration.ofMinutes(1));
+            serverSnapshot.set(new AuthScopeSnapshot("0:1", true, false, org.toString(), "FIN",
+                    DataScopeType.ALL.name(), List.of(), "", List.of("MANAGER"), List.of("sys:user:list")));
+            // 在 HTTP 响应返回前发布撤销快照，确保第一个节点已经开始回源。
+            beforeResponse = () -> {
+                writer.opsForValue().set(version, "2", Duration.ofMinutes(1));
+                writer.opsForValue().set(snapshot, objectMapper.writeValueAsString(AuthScopeSnapshot.revoked("0:2")),
+                        Duration.ofMinutes(1));
+            };
+            assertRejected(a);
+            assertEquals("2", writer.opsForValue().get(version));
+            assertRejected(b);
+            assertEquals(1, serverCalls.get());
+        } finally {
+            writer.delete(List.of(version, snapshot));
+            first.destroy();
+            second.destroy();
+        }
+    }
+
+    /**
+     * 经网关过滤器验证拒绝响应且未转发到下游。
+     *
+     * @param scopes 节点权限解析器
+     */
+    private void assertRejected(GatewayAuthScopeResolver scopes) {
+        var filter = new JwtAuthGlobalFilter(jwtVerifier, new GatewayAuthProperties());
+        filter.setAuthScopeResolver(scopes);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/system/users")
+                .header(AuthHeaderConstants.AUTHORIZATION, "Bearer test-session").build());
+        var forwarded = new AtomicInteger();
+        filter.filter(exchange, request -> {
+            forwarded.incrementAndGet();
+            return Mono.empty();
+        }).block(Duration.ofSeconds(10));
+        assertEquals(0, forwarded.get());
+        assertEquals(HttpStatus.UNAUTHORIZED, exchange.getResponse().getStatusCode());
+        var body = objectMapper.readTree(exchange.getResponse().getBodyAsString().block());
+        assertEquals(CommonErrorCode.UNAUTHORIZED.messageCode(), body.required("messageCode").asString());
+    }
+
+    /** 回源时租户版本已推进，响应版本与最新版本一致时应采用新权限。 */
+    @Test
+    void acceptsNewerSnapshotConfirmedByVersionRead() {
+        UUID user = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        var claims = buildClaims(user, org, DataScopeType.ALL.name(), List.of());
+        String tenantKey = AuthScopeCacheConstants.tenantVersionKey(claims.tenantId());
+        String userKey = AuthScopeCacheConstants.userVersionKey(claims.tenantId(), user.toString());
+        String snapshotKey = AuthScopeCacheConstants.snapshotKey(claims.tenantId(), user.toString(), org.toString());
+        when(valueOps.multiGet(List.of(tenantKey, userKey, snapshotKey)))
+                .thenReturn(Mono.just(Arrays.asList("2", "1", null)));
+        when(valueOps.multiGet(List.of(tenantKey, userKey))).thenReturn(Mono.just(List.of("3", "1")));
+        serverSnapshot.set(new AuthScopeSnapshot("3:1", true, false, org.toString(), "FIN",
+                DataScopeType.SELF.name(), List.of(), "", List.of("VIEWER"), List.of("menu:chat")));
+
+        var latest = resolver.resolveLatestClaims(claims).block(Duration.ofSeconds(5));
+        assertNotNull(latest);
+        assertEquals(List.of("menu:chat"), latest.permissions());
+        assertEquals(DataScopeType.SELF.name(), latest.dataScope());
+        assertEquals(1, serverCalls.get());
     }
 }
