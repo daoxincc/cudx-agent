@@ -1,6 +1,9 @@
 package com.cudx.cloud.file.service.impl;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -48,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -75,6 +79,9 @@ class FileStorageServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        if (TableInfoHelper.getTableInfo(FileObjectEntity.class) == null) {
+            TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), FileObjectEntity.class);
+        }
         properties = new MinioProperties();
         properties.setDefaultBucket("cudx-files");
         properties.setAutoCreateBucket(true);
@@ -191,10 +198,12 @@ class FileStorageServiceImplTest {
         when(stat.contentType()).thenReturn("application/pdf");
         when(minioClient.statObject(any(StatObjectArgs.class))).thenReturn(stat);
 
+        when(fileObjectMapper.update(argThat(update -> update.getSqlSet().contains("upload_status")
+                && update.getSqlSet().contains("size_bytes") && !update.getSqlSet().contains("deleted")))).thenReturn(1);
         FileObjectVO confirmed = service.confirmPresignedUpload(uploading.getId());
         assertEquals("READY", confirmed.uploadStatus());
         assertEquals(2048L, confirmed.sizeBytes());
-        verify(fileObjectMapper).updateById(uploading);
+        assertEquals("application/pdf", confirmed.contentType());
 
         // confirm: statObject 失败抛 400
         uploading.setUploadStatus("UPLOADING");
@@ -244,6 +253,8 @@ class FileStorageServiceImplTest {
         assertEquals(fileId, service.getFile(fileId).id());
 
         // 删除：仍有引用时不删 MinIO；无引用时删 MinIO
+        when(fileObjectMapper.update(argThat(update -> update.getSqlSet().contains("deleted")
+                && !update.getSqlSet().contains("upload_status")))).thenReturn(1);
         when(fileObjectMapper.selectCount(any())).thenReturn(1L);
         service.deleteFile(fileId);
         verify(minioClient, never()).removeObject(any(RemoveObjectArgs.class));

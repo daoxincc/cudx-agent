@@ -19,6 +19,8 @@ import com.cudx.cloud.file.service.FileStorageService;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import com.cudx.cloud.file.service.impl.FileStorageServiceImpl;
 import com.cudx.cloud.file.enums.FileErrorCode;
+import io.minio.StatObjectArgs;
+import io.minio.StatObjectResponse;
 import io.minio.GetObjectArgs;
 import io.minio.GetObjectResponse;
 import io.minio.MinioClient;
@@ -563,5 +565,62 @@ class FileServicePostgresIntegrationTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> fileStorageService.downloadSharedStream(ticket));
         assertEquals(expected.messageCode(), error.getMessageCode());
+    }
+
+    /** 声明大小合规但实际文件超限时，禁止激活或覆盖原大小。 */
+    @Test
+    void confirmChecksActualSize() throws Exception {
+        UUID id = pendingUpload();
+        StatObjectResponse stat = mock();
+        when(stat.size()).thenReturn(Long.MAX_VALUE);
+        when(storage.statObject(any(StatObjectArgs.class))).thenReturn(stat);
+        BusinessException denied = assertThrows(BusinessException.class, () -> fileStorageService.confirmPresignedUpload(id));
+        assertEquals(FileErrorCode.FILE_SIZE_EXCEEDED.messageCode(), denied.getMessageCode());
+        FileObjectEntity original = fileObjectMapper.selectById(id);
+        assertEquals("UPLOADING", original.getUploadStatus());
+        assertEquals(128L, original.getSizeBytes());
+    }
+
+    /** 确认期间另一事务已删除文件，迟到的确认不得恢复文件。 */
+    @Test
+    void confirmDoesNotRestoreDeletedFile() throws Exception {
+        UUID id = pendingUpload();
+        TransactionTemplate concurrent = new TransactionTemplate(transactions.getTransactionManager());
+        concurrent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        when(storage.statObject(any(StatObjectArgs.class))).thenAnswer(call -> {
+            concurrent.executeWithoutResult(status -> jdbcTemplate.update(
+                    "UPDATE file_storage.file_object SET deleted = TRUE WHERE id = ?", id));
+            StatObjectResponse stat = mock();
+            when(stat.size()).thenReturn(256L);
+            return stat;
+        });
+        BusinessException denied = assertThrows(BusinessException.class, () -> fileStorageService.confirmPresignedUpload(id));
+        assertEquals(FileErrorCode.FILE_NOT_FOUND_OR_NO_ACCESS.messageCode(), denied.getMessageCode());
+        assertTrue(fileObjectMapper.selectById(id).getDeleted());
+    }
+
+    /** 真实更新只激活一次，重复确认不再次查询存储。 */
+    @Test
+    void confirmReadyIsIdempotent() throws Exception {
+        UUID id = pendingUpload();
+        StatObjectResponse stat = mock();
+        when(stat.size()).thenReturn(256L);
+        when(stat.contentType()).thenReturn("text/plain");
+        when(storage.statObject(any(StatObjectArgs.class))).thenReturn(stat);
+        assertEquals("READY", fileStorageService.confirmPresignedUpload(id).uploadStatus());
+        assertEquals(256L, fileStorageService.confirmPresignedUpload(id).sizeBytes());
+        verify(storage).statObject(any(StatObjectArgs.class));
+    }
+
+    /**
+     * 准备当前租户待确认的私有上传。
+     * @return 文件编号
+     */
+    private UUID pendingUpload() {
+        UserContextHolder.set(new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), true,
+                null, null, DataScopeType.ALL, Set.of()));
+        UUID id = insertFile(tenantA, UuidV7Util.nextId(), "u-alice", false);
+        jdbcTemplate.update("UPDATE file_storage.file_object SET upload_status = 'UPLOADING' WHERE id = ?", id);
+        return id;
     }
 }

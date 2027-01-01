@@ -3,6 +3,7 @@ package com.cudx.cloud.file.service.impl;
 import cn.hutool.core.util.HexUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
@@ -372,26 +373,46 @@ public class FileStorageServiceImpl implements FileStorageService {
             DataChangeAuditContext.skip();
             return toVO(entity);
         }
+        StatObjectResponse stat;
         try {
-            StatObjectResponse stat = minioClient.statObject(
+            stat = minioClient.statObject(
                     StatObjectArgs.builder()
                             .bucket(entity.getBucketName())
                             .object(entity.getObjectKey())
                             .build()
             );
-            entity.setSizeBytes(stat.size());
-            if (StrUtil.isNotBlank(stat.contentType())) {
-                entity.setContentType(stat.contentType());
-            }
-            entity.setUploadStatus(STATUS_READY);
-            fileObjectMapper.updateById(entity);
-            return toVO(entity);
         } catch (Exception ex) {
             log.warn("确认上传时查询对象存储元数据失败：fileId={}，bucket={}，objectKey={}",
                     fileId, entity.getBucketName(), entity.getObjectKey(), ex);
             // 未检测到已上传的文件，请先完成上传后再确认
             throw BusinessException.of(FileErrorCode.UPLOAD_NOT_FOUND_IN_STORAGE);
         }
+
+        // 直传声明不能代替实际对象大小，校验失败时保留待确认状态。
+        validateSizeAndExtension(stat.size(), entity.getExtension());
+        String contentType = StrUtil.isNotBlank(stat.contentType()) ? stat.contentType() : entity.getContentType();
+        OffsetDateTime now = OffsetDateTime.now();
+        int changed = fileObjectMapper.update(new LambdaUpdateWrapper<FileObjectEntity>()
+                .eq(FileObjectEntity::getId, fileId)
+                .eq(FileObjectEntity::getTenantId, entity.getTenantId())
+                .eq(FileObjectEntity::getDeleted, false)
+                .eq(FileObjectEntity::getUploadStatus, STATUS_UPLOADING)
+                .set(FileObjectEntity::getSizeBytes, stat.size())
+                .set(FileObjectEntity::getContentType, contentType)
+                .set(FileObjectEntity::getUploadStatus, STATUS_READY)
+                .set(FileObjectEntity::getUpdatedAt, now));
+        if (changed == 0) {
+            // 并发确认返回已生效的结果，并发删除沿用文件不可见错误。
+            FileObjectEntity current = requireTenantFile(fileId);
+            ensureReady(current);
+            DataChangeAuditContext.skip();
+            return toVO(current);
+        }
+        entity.setSizeBytes(stat.size());
+        entity.setContentType(contentType);
+        entity.setUploadStatus(STATUS_READY);
+        entity.setUpdatedAt(now);
+        return toVO(entity);
     }
 
     /**
@@ -601,8 +622,17 @@ public class FileStorageServiceImpl implements FileStorageService {
         fileObjectMapper.lockObjectKeyExclusive(bucketName, objectKey);
 
         OffsetDateTime now = OffsetDateTime.now();
-        entity.setDeleted(true);
-        fileObjectMapper.updateById(entity);
+        // 仅首次删除者负责解绑和回收，不覆盖并发确认更新的元数据。
+        int deleted = fileObjectMapper.update(new LambdaUpdateWrapper<FileObjectEntity>()
+                .eq(FileObjectEntity::getId, fileId)
+                .eq(FileObjectEntity::getTenantId, entity.getTenantId())
+                .eq(FileObjectEntity::getDeleted, false)
+                .set(FileObjectEntity::getDeleted, true)
+                .set(FileObjectEntity::getUpdatedAt, now));
+        if (deleted == 0) {
+            DataChangeAuditContext.skip();
+            return;
+        }
 
         // 同步清理已软删除文件在业务关联中间表中的残留引用
         fileBizRelationMapper.delete(
