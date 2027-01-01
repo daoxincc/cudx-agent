@@ -25,6 +25,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.databind.ObjectMapper;
 
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -32,6 +35,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -132,6 +136,34 @@ class NotifySseHubAndStreamConsumerTest {
                     eq(props.getStreamKey()), eq(NotifyStreamConstants.CONSUMER_GROUP), eq(RecordId.of("1-0")));
         } finally {
             consumer.stop();
+        }
+    }
+
+    /** 模拟客户端关闭后下一次心跳，验证只清理故障连接和空队列。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void heartbeatPrunesOnlyClosedConnections() {
+        var hub = new NotifySseHub();
+        try {
+            var first = hub.subscribe("tenant-a", "alice", 1);
+            var second = hub.subscribe("tenant-a", "alice", 2);
+            var other = hub.subscribe("tenant-b", "alice", 3);
+            var queues = (Map<String, Deque<SseEmitter>>) ReflectionTestUtils.getField(hub, "userEmitters");
+            assertNotNull(queues);
+            first.complete();
+            ReflectionTestUtils.invokeMethod(hub, "sendHeartbeat");
+            assertEquals(List.of(second), List.copyOf(queues.get("tenant-a:alice")));
+            assertEquals(List.of(other), List.copyOf(queues.get("tenant-b:alice")));
+
+            second.complete();
+            hub.pushToUser(new NoticePushEvent("tenant-a", "alice", 4L, null));
+            assertEquals(1, queues.size());
+            assertTrue(queues.containsKey("tenant-b:alice"));
+            other.complete();
+            ReflectionTestUtils.invokeMethod(hub, "sendHeartbeat");
+            assertTrue(queues.isEmpty());
+        } finally {
+            hub.destroy();
         }
     }
 }
