@@ -1,6 +1,22 @@
 package com.cudx.cloud.audit.pg;
 
 import com.cudx.cloud.audit.dto.AgentTraceQuery;
+import com.cudx.cloud.audit.controller.AuditController;
+import com.cudx.cloud.common.security.AuthHeaderConstants;
+import com.cudx.cloud.common.web.CommonGlobalExceptionHandler;
+import com.cudx.cloud.common.web.SecurityPermissionInterceptor;
+import com.cudx.cloud.export.core.ExcelExporter;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditAlertMapper;
@@ -58,7 +74,7 @@ import java.util.concurrent.TimeUnit;
  * 以及 {@link AuditServiceImpl#queryAgentTraces(AgentTraceQuery)} 在双租户与 {@code SELF}/{@code ALL} 下的真实 SQL 隔离。
  */
 @ExtendWith(AuditPostgresEnvAvailableCondition.class)
-@Import({AuditPolicyService.class, AuditServiceImpl.class})
+@Import({AuditPolicyService.class, AuditServiceImpl.class, AuditArchiveExportSupport.class, AuditController.class})
 @SpringBootTest(
         classes = AuditPgTestApplication.class,
         properties = {
@@ -108,7 +124,11 @@ class AuditServicePostgresIntegrationTest {
     @MockitoBean
     private AuditAlertSupport alerts;
     @MockitoBean
-    private AuditArchiveExportSupport archives;
+    private ExcelExporter exporter;
+    @Autowired
+    private AuditController controller;
+    @TempDir
+    static Path archiveDir;
 
     static boolean isDatabaseAvailable() {
         if (!EXTERNAL_URL.isBlank()) {
@@ -145,80 +165,39 @@ class AuditServicePostgresIntegrationTest {
             password = pgContainer.getPassword();
         }
         ensureTablesInitialized(url, username, password);
+        registry.add("cudx.audit.archive-dir", () -> archiveDir.toString());
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> username);
         registry.add("spring.datasource.password", () -> password);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
     }
 
+    /**
+     * 复用项目初始化脚本中的审计表结构和归档租户升级语句。
+     * @param url 隔离测试库地址
+     * @param username 测试账号
+     * @param password 测试密码
+     */
     private static void ensureTablesInitialized(String url, String username, String password) {
-        String ddl = """
-                CREATE SCHEMA IF NOT EXISTS audit_center;
-                CREATE TABLE IF NOT EXISTS audit_center.audit_policy_config (
-                    id                            UUID         PRIMARY KEY DEFAULT uuidv7(),
-                    tenant_id                     VARCHAR(64)  NOT NULL UNIQUE,
-                    session_token_spike_threshold BIGINT       NOT NULL DEFAULT 50000,
-                    tool_failure_window_minutes   INT          NOT NULL DEFAULT 10,
-                    tool_failure_threshold        BIGINT       NOT NULL DEFAULT 5,
-                    guardrail_window_minutes      INT          NOT NULL DEFAULT 10,
-                    guardrail_threshold           BIGINT       NOT NULL DEFAULT 3,
-                    login_failure_window_minutes  INT          NOT NULL DEFAULT 5,
-                    login_failure_threshold       BIGINT       NOT NULL DEFAULT 5,
-                    hot_retention_days            INT          NOT NULL DEFAULT 90,
-                    updated_by                    VARCHAR(128) NOT NULL DEFAULT 'system',
-                    updated_at                    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
-                );
-
-                CREATE TABLE IF NOT EXISTS audit_center.audit_agent_trace (
-                    id               UUID           PRIMARY KEY DEFAULT uuidv7(),
-                    seq_no           BIGSERIAL      UNIQUE NOT NULL,
-                    tenant_id        VARCHAR(64)    NOT NULL DEFAULT 'default',
-                    org_id           UUID,
-                    session_id       VARCHAR(128),
-                    turn_id          VARCHAR(128),
-                    step_id          VARCHAR(128),
-                    step_type        VARCHAR(64)    NOT NULL,
-                    trace_id         VARCHAR(128),
-                    actor_id         VARCHAR(128),
-                    actor_name       VARCHAR(128),
-                    agent_name       VARCHAR(128),
-                    source_agent     VARCHAR(128),
-                    target_agent     VARCHAR(128),
-                    handoff_summary  TEXT,
-                    handoff_status   VARCHAR(32),
-                    tool_name        VARCHAR(128),
-                    tool_args        TEXT,
-                    tool_result      TEXT,
-                    risk_level       VARCHAR(32)    NOT NULL DEFAULT 'LOW',
-                    model_name       VARCHAR(128),
-                    prompt_version   VARCHAR(64),
-                    model_params     TEXT,
-                    input_tokens     INTEGER        DEFAULT 0,
-                    output_tokens    INTEGER        DEFAULT 0,
-                    total_tokens     INTEGER        DEFAULT 0,
-                    estimated_cost   NUMERIC(12, 6) DEFAULT 0,
-                    latency_ms       BIGINT         DEFAULT 0,
-                    status           VARCHAR(32)    NOT NULL DEFAULT 'SUCCESS',
-                    error_message    TEXT,
-                    approval_status  VARCHAR(32),
-                    approver_id      VARCHAR(128),
-                    approver_name    VARCHAR(128),
-                    approval_comment TEXT,
-                    guardrail_type   VARCHAR(64),
-                    blocked          BOOLEAN        NOT NULL DEFAULT FALSE,
-                    guardrail_detail TEXT,
-                    input_summary    TEXT,
-                    output_summary   TEXT,
-                    prev_hash        VARCHAR(64)    NOT NULL,
-                    record_hash      VARCHAR(64)    NOT NULL,
-                    archived         BOOLEAN        NOT NULL DEFAULT FALSE,
-                    created_at       TIMESTAMPTZ    NOT NULL DEFAULT NOW()
-                );
-                """;
+        Path root = Path.of("").toAbsolutePath();
+        while (root != null && !Files.exists(root.resolve("deploy/postgres/init.sql"))) {
+            root = root.getParent();
+        }
+        if (root == null) {
+            throw new IllegalStateException("未找到项目数据库初始化脚本");
+        }
         try (Connection conn = DriverManager.getConnection(url, username, password);
              Statement stmt = conn.createStatement()) {
-            stmt.execute(ddl);
-        } catch (SQLException ex) {
+            String sql = Files.readString(root.resolve("deploy/postgres/init.sql"));
+            stmt.execute("CREATE SCHEMA IF NOT EXISTS audit_center");
+            for (String table : List.of("audit_policy_config", "audit_agent_trace", "audit_data_change",
+                    "audit_login_log", "audit_archive_log")) {
+                int start = sql.indexOf("CREATE TABLE IF NOT EXISTS audit_center." + table + " (");
+                stmt.execute(sql.substring(start, sql.indexOf(");", start) + 2));
+            }
+            int start = sql.indexOf("ALTER TABLE audit_center.audit_archive_log ADD COLUMN IF NOT EXISTS tenant_id");
+            stmt.execute(sql.substring(start, sql.indexOf(';', start)));
+        } catch (SQLException | IOException ex) {
             throw new IllegalStateException("初始化审计中心测试表结构失败", ex);
         }
     }
@@ -313,7 +292,10 @@ class AuditServicePostgresIntegrationTest {
     }
 
     private void cleanTestData() {
-        jdbcTemplate.update("DELETE FROM audit_center.audit_policy_config WHERE tenant_id = ?", policyTenant);
+        jdbcTemplate.update("DELETE FROM audit_center.audit_policy_config WHERE tenant_id IN (?, ?, ?)", policyTenant, tenantA, tenantB);
+        jdbcTemplate.update("DELETE FROM audit_center.audit_archive_log WHERE tenant_id IN (?, ?)", tenantA, tenantB);
+        jdbcTemplate.update("DELETE FROM audit_center.audit_data_change WHERE tenant_id IN (?, ?)", tenantA, tenantB);
+        jdbcTemplate.update("DELETE FROM audit_center.audit_login_log WHERE tenant_id IN (?, ?)", tenantA, tenantB);
         jdbcTemplate.update("DELETE FROM audit_center.audit_agent_trace WHERE tenant_id IN (?, ?)", tenantA, tenantB);
     }
 
@@ -399,5 +381,87 @@ class AuditServicePostgresIntegrationTest {
             assertEquals(1, jdbcTemplate.queryForObject(
                     "SELECT count(*) FROM audit_center.audit_policy_config WHERE tenant_id = ?", Integer.class, policyTenant));
         }
+    }
+
+    /** 手动归档只处理当前租户的过期记录，查询和执行使用独立权限。 */
+    @Test
+    void archiveHttpTenantBoundary() throws Exception {
+        policies.savePolicy(tenantA, retention(10), "alice");
+        for (String tenant : List.of(tenantA, tenantB)) {
+            seedArchiveRows(tenant);
+        }
+        String permissions = AuthHeaderConstants.HEADER_USER_PERMISSIONS;
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .defaultRequest(get("/").header(AuthHeaderConstants.HEADER_USER_ID, "u-alice")
+                        .header(AuthHeaderConstants.HEADER_USER_NAME, "alice"))
+                .addInterceptors(new SecurityPermissionInterceptor())
+                .setControllerAdvice(new CommonGlobalExceptionHandler()).build();
+        mvc.perform(post("/audit/archives/run").header(AuthHeaderConstants.HEADER_TENANT_ID, tenantA)
+                .header(permissions, "menu:audit:overview")).andExpect(status().isForbidden());
+        mvc.perform(post("/audit/archives/run").header(AuthHeaderConstants.HEADER_TENANT_ID, tenantA)
+                .header(permissions, "audit:archive:run")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(3))
+                .andExpect(jsonPath("$.data[0].recordCount").value(1));
+        mvc.perform(get("/audit/archives").header(AuthHeaderConstants.HEADER_TENANT_ID, tenantB)
+                .header(permissions, "menu:audit:overview")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get("/audit/archives").header(AuthHeaderConstants.HEADER_TENANT_ID, tenantA)
+                .header(permissions, "menu:audit:overview")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(3));
+        for (String table : List.of("audit_data_change", "audit_agent_trace", "audit_login_log")) {
+            String count = "SELECT count(*) FROM audit_center." + table + " WHERE tenant_id = ? AND archived";
+            assertEquals(1, jdbcTemplate.queryForObject(count, Integer.class, tenantA));
+            assertEquals(0, jdbcTemplate.queryForObject(count, Integer.class, tenantB));
+        }
+        List<String> paths = jdbcTemplate.queryForList(
+                "SELECT archive_path FROM audit_center.audit_archive_log WHERE tenant_id = ?", String.class, tenantA);
+        assertEquals(3, paths.size());
+        for (String path : paths) {
+            var lines = Files.readAllLines(Path.of(path));
+            assertEquals(1, lines.size());
+            assertTrue(lines.getFirst().contains(tenantA));
+        }
+    }
+
+    /**
+     * 写入三类已超过十天且未超过默认保留期的热数据。
+     * @param tenant 租户编号
+     */
+    private void seedArchiveRows(String tenant) {
+        jdbcTemplate.update("""
+                INSERT INTO audit_center.audit_data_change
+                    (tenant_id, biz_module, biz_table, action, prev_hash, record_hash, created_at)
+                VALUES (?, 'test', 'orders', 'UPDATE', 'GENESIS', 'test', now() - interval '20 days')
+                """, tenant);
+        jdbcTemplate.update("""
+                INSERT INTO audit_center.audit_agent_trace (tenant_id, step_type, prev_hash, record_hash, created_at)
+                VALUES (?, 'LLM_CALL', 'GENESIS', 'test', now() - interval '20 days')
+                """, tenant);
+        jdbcTemplate.update("""
+                INSERT INTO audit_center.audit_login_log (tenant_id, username, created_at)
+                VALUES (?, 'alice', now() - interval '20 days')
+                """, tenant);
+    }
+
+    /** 两个事务同时触发归档，每类数据只允许成功写入一个文件，另一个批次应跳过。 */
+    @Test
+    void archiveConcurrentRuns() throws Exception {
+        seedArchiveRows(tenantA);
+        UserContextHolder.set(new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), false,
+                null, null, DataScopeType.ALL, Set.of()));
+        CyclicBarrier start = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var action = UserContextHolder.wrapCallable(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return auditService.runArchive(10, "alice").stream().mapToLong(row -> row.getRecordCount()).sum();
+            });
+            var first = pool.submit(action);
+            var second = pool.submit(action);
+            assertEquals(Set.of(0L, 3L), Set.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)));
+        }
+        var history = auditService.listArchiveLogs();
+        assertEquals(6, history.size());
+        assertEquals(3, history.stream().filter(row -> "SUCCESS".equals(row.getStatus())).count());
+        assertEquals(3, history.stream().filter(row -> "SKIPPED".equals(row.getStatus())).count());
     }
 }

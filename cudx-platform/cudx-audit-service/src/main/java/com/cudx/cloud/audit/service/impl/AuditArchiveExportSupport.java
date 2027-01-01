@@ -17,6 +17,8 @@ import com.cudx.cloud.audit.service.AuditPolicyService;
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditHashUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.common.security.UserContextHolder;
+import java.nio.file.StandardOpenOption;
 import com.cudx.cloud.export.core.ExcelExporter;
 import com.cudx.cloud.export.model.ExportColumnDef;
 import com.cudx.cloud.export.model.ExportFile;
@@ -141,7 +143,7 @@ public class AuditArchiveExportSupport {
      */
     public int getHotRetentionDays() {
         if (policyService != null) {
-            return policyService.getEffectivePolicy(null).hotRetentionDays();
+            return policyService.getEffectivePolicy(UserContextHolder.tenantIdOrDefault()).hotRetentionDays();
         }
         return hotRetentionDays;
     }
@@ -153,7 +155,9 @@ public class AuditArchiveExportSupport {
      */
     public List<AuditArchiveLogEntity> listArchiveLogs() {
         return archiveLogMapper.selectList(
-                new LambdaQueryWrapper<AuditArchiveLogEntity>().orderByDesc(AuditArchiveLogEntity::getCreatedAt)
+                new LambdaQueryWrapper<AuditArchiveLogEntity>()
+                        .eq(AuditArchiveLogEntity::getTenantId, UserContextHolder.tenantIdOrDefault())
+                        .orderByDesc(AuditArchiveLogEntity::getCreatedAt)
         );
     }
 
@@ -166,13 +170,15 @@ public class AuditArchiveExportSupport {
      */
     @Transactional(rollbackFor = Exception.class)
     public List<AuditArchiveLogEntity> runArchive(Integer retentionDays, String triggeredBy) {
+        String tenantId = UserContextHolder.tenantIdOrDefault();
+        archiveLogMapper.lockTenant(tenantId);
         int days = (retentionDays != null && retentionDays > 0) ? retentionDays : getHotRetentionDays();
         OffsetDateTime cutoff = OffsetDateTime.now().minusDays(days);
         String operator = (triggeredBy != null && !triggeredBy.isBlank()) ? triggeredBy.trim() : "system";
         List<AuditArchiveLogEntity> logs = new ArrayList<>();
-        logs.add(archiveDataChangesBefore(cutoff, operator));
-        logs.add(archiveAgentTracesBefore(cutoff, operator));
-        logs.add(archiveLoginLogsBefore(cutoff, operator));
+        logs.add(archiveDataChangesBefore(tenantId, cutoff, operator));
+        logs.add(archiveAgentTracesBefore(tenantId, cutoff, operator));
+        logs.add(archiveLoginLogsBefore(tenantId, cutoff, operator));
         return logs;
     }
 
@@ -289,13 +295,15 @@ public class AuditArchiveExportSupport {
     /**
      * 归档指定截止时间之前的未归档数据变更审计记录。
      *
+     * @param tenantId    租户编号
      * @param cutoff      冷热数据分界截止时间
      * @param triggeredBy 触发人或调度任务标识
      * @return 本次生成的归档日志实体
      */
-    private AuditArchiveLogEntity archiveDataChangesBefore(OffsetDateTime cutoff, String triggeredBy) {
+    private AuditArchiveLogEntity archiveDataChangesBefore(String tenantId, OffsetDateTime cutoff, String triggeredBy) {
         List<AuditDataChangeEntity> candidates = dataChangeMapper.selectList(
                 new LambdaQueryWrapper<AuditDataChangeEntity>()
+                        .eq(AuditDataChangeEntity::getTenantId, tenantId)
                         .eq(AuditDataChangeEntity::getArchived, false)
                         .lt(AuditDataChangeEntity::getCreatedAt, cutoff)
                         .orderByAsc(AuditDataChangeEntity::getSeqNo)
@@ -304,6 +312,7 @@ public class AuditArchiveExportSupport {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditDataChangeEntity::getId).toList();
                 dataChangeMapper.update(new LambdaUpdateWrapper<AuditDataChangeEntity>()
+                        .eq(AuditDataChangeEntity::getTenantId, tenantId)
                         .in(AuditDataChangeEntity::getId, ids)
                         .set(AuditDataChangeEntity::getArchived, true));
             }
@@ -313,13 +322,15 @@ public class AuditArchiveExportSupport {
     /**
      * 归档指定截止时间之前的未归档 Agent 审计轨迹记录。
      *
+     * @param tenantId    租户编号
      * @param cutoff      冷热数据分界截止时间
      * @param triggeredBy 触发人或调度任务标识
      * @return 本次生成的归档日志实体
      */
-    private AuditArchiveLogEntity archiveAgentTracesBefore(OffsetDateTime cutoff, String triggeredBy) {
+    private AuditArchiveLogEntity archiveAgentTracesBefore(String tenantId, OffsetDateTime cutoff, String triggeredBy) {
         List<AuditAgentTraceEntity> candidates = agentTraceMapper.selectList(
                 new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                        .eq(AuditAgentTraceEntity::getTenantId, tenantId)
                         .eq(AuditAgentTraceEntity::getArchived, false)
                         .lt(AuditAgentTraceEntity::getCreatedAt, cutoff)
                         .orderByAsc(AuditAgentTraceEntity::getSeqNo)
@@ -328,6 +339,7 @@ public class AuditArchiveExportSupport {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditAgentTraceEntity::getId).toList();
                 agentTraceMapper.update(new LambdaUpdateWrapper<AuditAgentTraceEntity>()
+                        .eq(AuditAgentTraceEntity::getTenantId, tenantId)
                         .in(AuditAgentTraceEntity::getId, ids)
                         .set(AuditAgentTraceEntity::getArchived, true));
             }
@@ -337,13 +349,15 @@ public class AuditArchiveExportSupport {
     /**
      * 归档指定截止时间之前的未归档登录审计日志记录。
      *
+     * @param tenantId    租户编号
      * @param cutoff      冷热数据分界截止时间
      * @param triggeredBy 触发人或调度任务标识
      * @return 本次生成的归档日志实体
      */
-    private AuditArchiveLogEntity archiveLoginLogsBefore(OffsetDateTime cutoff, String triggeredBy) {
+    private AuditArchiveLogEntity archiveLoginLogsBefore(String tenantId, OffsetDateTime cutoff, String triggeredBy) {
         List<AuditLoginLogEntity> candidates = loginLogMapper.selectList(
                 new LambdaQueryWrapper<AuditLoginLogEntity>()
+                        .eq(AuditLoginLogEntity::getTenantId, tenantId)
                         .eq(AuditLoginLogEntity::getArchived, false)
                         .lt(AuditLoginLogEntity::getCreatedAt, cutoff)
                         .orderByAsc(AuditLoginLogEntity::getCreatedAt)
@@ -352,6 +366,7 @@ public class AuditArchiveExportSupport {
             if (!candidates.isEmpty()) {
                 List<UUID> ids = candidates.stream().map(AuditLoginLogEntity::getId).toList();
                 loginLogMapper.update(new LambdaUpdateWrapper<AuditLoginLogEntity>()
+                        .eq(AuditLoginLogEntity::getTenantId, tenantId)
                         .in(AuditLoginLogEntity::getId, ids)
                         .set(AuditLoginLogEntity::getArchived, true));
             }
@@ -369,6 +384,7 @@ public class AuditArchiveExportSupport {
         List<?> records = job.records();
         AuditArchiveLogEntity logEntity = new AuditArchiveLogEntity();
         logEntity.setId(UuidV7Util.nextId());
+        logEntity.setTenantId(UserContextHolder.tenantIdOrDefault());
         logEntity.setAuditType(auditType);
         logEntity.setCutoffTime(job.cutoff());
         logEntity.setRecordCount((long) records.size());
@@ -386,14 +402,14 @@ public class AuditArchiveExportSupport {
             // 先将冷数据按行序列化为 JSONL 文件并落盘，再计算文件 SHA-256 校验摘要，最后标记热表记录已归档
             Path dir = Path.of(archiveDir);
             Files.createDirectories(dir);
-            String filename = auditType.toLowerCase(Locale.ROOT) + "-archive-" + FILE_TS.format(OffsetDateTime.now()) + ".jsonl";
+            String filename = auditType.toLowerCase(Locale.ROOT) + "-archive-" + logEntity.getId() + ".jsonl";
             Path target = dir.resolve(filename);
             StringBuilder sb = new StringBuilder();
             for (Object rec : records) {
                 sb.append(objectMapper.writeValueAsString(rec)).append('\n');
             }
             byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
-            Files.write(target, bytes);
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
             String sha256 = AuditHashUtil.sha256Hex(sb.toString());
             job.markArchived().run();
 
@@ -403,7 +419,7 @@ public class AuditArchiveExportSupport {
         } catch (Exception ex) {
             log.error("审计数据冷热归档失败: auditType={}, reason={}", auditType, ex.getMessage(), ex);
             logEntity.setStatus(AuditArchiveStatus.FAILED.name());
-            logEntity.setArchivePath(ex.getMessage());
+            logEntity.setArchivePath("-");
         }
         archiveLogMapper.insert(logEntity);
         return logEntity;

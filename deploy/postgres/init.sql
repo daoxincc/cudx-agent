@@ -1893,6 +1893,7 @@ COMMENT ON COLUMN audit_center.audit_alert.created_at IS '告警产生时间';
 
 CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
     id           UUID         PRIMARY KEY DEFAULT uuidv7(),
+    tenant_id    VARCHAR(64)  NOT NULL,
     audit_type   VARCHAR(64)  NOT NULL,
     cutoff_time  TIMESTAMPTZ  NOT NULL,
     record_count BIGINT       NOT NULL DEFAULT 0,
@@ -1903,6 +1904,12 @@ CREATE TABLE IF NOT EXISTS audit_center.audit_archive_log (
     created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
+-- 历史归档可能混合多个租户，旧批次保留空归属，禁止分配给默认租户。
+ALTER TABLE audit_center.audit_archive_log ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(64);
+CREATE INDEX IF NOT EXISTS idx_audit_archive_log_tenant_created
+    ON audit_center.audit_archive_log (tenant_id, created_at DESC);
+
+COMMENT ON COLUMN audit_center.audit_archive_log.tenant_id IS '归档批次所属租户，历史混合批次为空';
 COMMENT ON TABLE audit_center.audit_archive_log IS '审计日志冷热分层归档批次记录表';
 COMMENT ON COLUMN audit_center.audit_archive_log.id IS '主键 ID（UUIDv7）';
 COMMENT ON COLUMN audit_center.audit_archive_log.audit_type IS '归档审计日志类型（DATA_CHANGE / AGENT_TRACE / LOGIN_LOG）';

@@ -24,6 +24,9 @@ public class AuditArchiveLogEntity {
     @TableId(type = IdType.INPUT)
     private UUID id;
 
+    /** 租户编号，历史混合批次为空。 */
+    private String tenantId;
+
     /** 归档审计日志类型 */
     private String auditType;
 
