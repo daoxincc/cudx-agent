@@ -37,6 +37,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -229,5 +231,29 @@ class AuditArchiveAndAlertSupportTest {
         loginOk.setClientIp(loginFail.getClientIp());
         alertSupport.evaluateLoginAlerts(loginOk);
         verify(alertMapper, times(6)).insert(any(AuditAlertEntity.class));
+    }
+
+    /**
+     * 标记失败时只移除本次写出的文件。
+     *
+     * @param dir 隔离的归档目录
+     * @throws IOException 测试文件操作失败
+     */
+    @Test
+    void failedMarkPreservesExistingFiles(@TempDir Path dir) throws IOException {
+        ReflectionTestUtils.setField(archiveSupport, "archiveDir", dir.toString());
+        Path existing = Files.writeString(dir.resolve("previous.jsonl"), "previous");
+        AuditDataChangeEntity row = new AuditDataChangeEntity();
+        row.setId(UUID.randomUUID());
+        when(dataChangeMapper.selectList(any())).thenReturn(List.of(row));
+        when(dataChangeMapper.update(any())).thenThrow(new IllegalStateException("模拟标记失败"));
+
+        var logs = archiveSupport.runArchive(30, "admin");
+        verify(dataChangeMapper).update(any());
+        assertEquals(1, logs.stream().filter(log -> AuditArchiveStatus.FAILED.name().equals(log.getStatus())).count());
+        try (var files = Files.list(dir)) {
+            assertEquals(List.of(existing), files.toList());
+        }
+        assertEquals("previous", Files.readString(existing));
     }
 }

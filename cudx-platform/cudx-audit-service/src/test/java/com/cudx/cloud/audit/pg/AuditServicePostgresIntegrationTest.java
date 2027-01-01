@@ -61,6 +61,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -489,5 +490,35 @@ class AuditServicePostgresIntegrationTest {
                 SELECT count(*) FROM audit_center.audit_archive_log
                 WHERE tenant_id = ? AND status = 'SUCCESS' AND record_count = 1
                 """, Integer.class, tenantA));
+    }
+
+    /** 外层事务回滚后删除本批文件，重试仍能完整归档并保留已提交文件。 */
+    @Test
+    void rollbackRemovesUncommittedArchiveFiles() {
+        seedArchiveRows(tenantA);
+        UserContextHolder.set(new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), false,
+                null, null, DataScopeType.ALL, Set.of()));
+        List<Path> created = new ArrayList<>();
+        transactions.executeWithoutResult(status -> {
+            var rows = auditService.runArchive(10, "alice");
+            assertEquals(3, rows.size());
+            for (var row : rows) {
+                assertEquals("SUCCESS", row.getStatus());
+                Path file = Path.of(row.getArchivePath());
+                assertTrue(Files.isRegularFile(file));
+                created.add(file);
+            }
+            status.setRollbackOnly();
+        });
+        assertTrue(auditService.listArchiveLogs().isEmpty());
+        assertTrue(created.stream().allMatch(Files::notExists));
+
+        var retry = auditService.runArchive(10, "alice");
+        assertEquals(3, retry.size());
+        for (var row : retry) {
+            assertEquals("SUCCESS", row.getStatus());
+            assertEquals(1L, row.getRecordCount());
+            assertTrue(Files.isRegularFile(Path.of(row.getArchivePath())));
+        }
     }
 }

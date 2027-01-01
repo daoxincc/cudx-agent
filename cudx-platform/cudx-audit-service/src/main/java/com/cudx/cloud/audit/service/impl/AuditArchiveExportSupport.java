@@ -18,7 +18,6 @@ import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditHashUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.common.security.UserContextHolder;
-import java.nio.file.StandardOpenOption;
 import com.cudx.cloud.export.core.ExcelExporter;
 import com.cudx.cloud.export.model.ExportColumnDef;
 import com.cudx.cloud.export.model.ExportFile;
@@ -28,11 +27,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -398,6 +401,7 @@ public class AuditArchiveExportSupport {
             return logEntity;
         }
 
+        Path created = null;
         try {
             // 先将冷数据按行序列化为 JSONL 文件并落盘，再计算文件 SHA-256 校验摘要，最后标记热表记录已归档
             Path dir = Path.of(archiveDir);
@@ -409,14 +413,22 @@ public class AuditArchiveExportSupport {
                 sb.append(objectMapper.writeValueAsString(rec)).append('\n');
             }
             byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
-            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+            // 独占创建成功后才取得清理权，避免误删同名历史文件。
+            try (var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                created = target;
+                output.write(bytes);
+            }
             String sha256 = AuditHashUtil.sha256Hex(sb.toString());
             job.markArchived().run();
+            cleanOnRollback(target);
 
             logEntity.setArchivePath(target.toString());
             logEntity.setFileSha256(sha256);
             logEntity.setStatus(AuditArchiveStatus.SUCCESS.name());
         } catch (Exception ex) {
+            if (created != null) {
+                deleteArchive(created);
+            }
             log.error("审计数据冷热归档失败: auditType={}, reason={}", auditType, ex.getMessage(), ex);
             logEntity.setStatus(AuditArchiveStatus.FAILED.name());
             logEntity.setArchivePath("-");
@@ -455,6 +467,42 @@ public class AuditArchiveExportSupport {
         } catch (Exception ex) {
             log.warn("审计导出对象序列化为格式化 JSON 失败: {}", ex.getMessage(), ex);
             return "{}";
+        }
+    }
+
+    /**
+     * 仅在事务明确回滚时清理本批文件，提交结果未知时保留文件供核对。
+     *
+     * @param target 本次创建的归档文件
+     */
+    private void cleanOnRollback(Path target) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                /**
+                 * 按事务最终状态处理归档文件。
+                 *
+                 * @param status 事务完成状态
+                 */
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        deleteArchive(target);
+                    }
+                }
+            });
+        }
+    }
+
+    /**
+     * 删除未提交文件，记录清理异常并保留原失败原因。
+     *
+     * @param target 本次创建的归档文件
+     */
+    private void deleteArchive(Path target) {
+        try {
+            Files.deleteIfExists(target);
+        } catch (IOException | SecurityException ex) {
+            log.warn("清理未提交的审计归档文件失败，文件名={}", target.getFileName(), ex);
         }
     }
 }
