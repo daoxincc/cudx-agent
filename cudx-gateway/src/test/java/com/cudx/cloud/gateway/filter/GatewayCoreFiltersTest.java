@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -119,8 +120,9 @@ class GatewayCoreFiltersTest {
 
             // 下游链路抛异常
             MockServerWebExchange failEx = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/crash").build());
-            assertThrows(RuntimeException.class,
-                    () -> filter.filter(failEx, ex -> Mono.error(new RuntimeException("downstream error?token=sample-five"))).block());
+            var failure = new IllegalStateException("downstream error?token=sample-five");
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> filter.filter(failEx, ex -> Mono.error(failure)).block()));
 
             assertEquals(5, logs.list.size());
             assertEquals(List.of(Level.INFO, Level.WARN, Level.ERROR, Level.DEBUG, Level.ERROR),
