@@ -7,7 +7,9 @@ import org.testcontainers.containers.Container;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
+import org.testcontainers.images.builder.Transferable;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -16,6 +18,7 @@ import java.sql.Statement;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 2. 存量旧库（含 {@code granted_by} 列、历史重复正式版本号、缺失 Wave 1 新增列、发布指针与资产关联）
  *    执行 {@code deploy/postgres/init.sql} 单事务原地升级成功，发布指针与资产关联保持原主键无损，且重编号映射完整落库；
  * 3. 重复执行 {@code deploy/postgres/init.sql} 幂等成功；
- * 4. 迁移脚本出错时 {@code ON_ERROR_STOP=1 --single-transaction} 返回非零退出码并整体回滚。
+ * 4. 迁移脚本出错时 {@code ON_ERROR_STOP=1} 返回非零退出码并整体回滚。
  */
 @EnabledIf(value = "dockerAvailable", disabledReason = "完整迁移测试需要独立容器与 psql")
 class DatabaseMigrationPostgresIntegrationTest {
@@ -97,6 +100,29 @@ class DatabaseMigrationPostgresIntegrationTest {
                         + "('default', '" + appId + "', '" + duplicateVerId + "', 'TOOL', 'tool-b')");
             }
 
+            // 在真实升级脚本提交前插入可识别错误，不能依赖 psql 额外开启事务。
+            String script = Files.readString(INIT_SQL);
+            int commit = script.lastIndexOf("\nCOMMIT;");
+            assertTrue(commit > 0);
+            String broken = script.substring(0, commit)
+                    + "\nDO $$ BEGIN RAISE EXCEPTION 'migration_rollback_probe'; END $$;\n"
+                    + script.substring(commit);
+            postgres.copyFileToContainer(Transferable.of(broken), "/sql/failing.sql");
+            Container.ExecResult failure = postgres.execInContainer(
+                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "-f", "/sql/failing.sql");
+            assertNotEquals(0, failure.getExitCode());
+            assertTrue(failure.getStderr().contains("migration_rollback_probe"), failure.getStderr());
+            try (Connection conn = DriverManager.getConnection(jdbcLegacyUrl, postgres.getUsername(), postgres.getPassword());
+                 Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("""
+                         SELECT version_no, to_regclass('platform_admin.agent_app_version_renumber_log') IS NULL AS reverted
+                         FROM platform_admin.agent_app_version WHERE id = '%s'
+                         """.formatted(duplicateVerId))) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt("version_no"));
+                assertTrue(rs.getBoolean("reverted"));
+            }
+
             // 3. 执行单一真相源 init.sql 单事务原地升级（脚本自身包含 BEGIN; ... COMMIT;）
             Container.ExecResult migRes1 = postgres.execInContainer(
                     "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "-f", "/sql/init.sql");
@@ -129,9 +155,20 @@ class DatabaseMigrationPostgresIntegrationTest {
                 }
                 // 校验发布指针与两个版本的资产关联完整
                 try (ResultSet rs = st.executeQuery(
-                        "SELECT COUNT(*) FROM platform_admin.agent_app_version_asset WHERE app_id = '" + appId + "'")) {
+                        """
+                        SELECT a.published_version_id, v.version_id, v.asset_id
+                        FROM platform_admin.agent_app a
+                        JOIN platform_admin.agent_app_version_asset v ON v.app_id = a.id AND v.tenant_id = a.tenant_id
+                        WHERE a.id = '%s' ORDER BY v.asset_id
+                        """.formatted(appId))) {
                     assertTrue(rs.next());
-                    assertEquals(2, rs.getInt(1));
+                    assertEquals(publishedVerId, rs.getObject("published_version_id", UUID.class));
+                    assertEquals(publishedVerId, rs.getObject("version_id", UUID.class));
+                    assertEquals("tool-a", rs.getString("asset_id"));
+                    assertTrue(rs.next());
+                    assertEquals(duplicateVerId, rs.getObject("version_id", UUID.class));
+                    assertEquals("tool-b", rs.getString("asset_id"));
+                    assertFalse(rs.next());
                 }
                 // 校验 granted_by -> created_by 已完成
                 try (ResultSet rs = st.executeQuery(
@@ -140,21 +177,6 @@ class DatabaseMigrationPostgresIntegrationTest {
                     assertTrue(rs.next());
                     assertEquals(1, rs.getInt(1));
                 }
-            }
-
-            // 5. 模拟后续新版迁移脚本出错：单事务回滚，返回非零退出码阻止启动，且前置语句未残留
-            Container.ExecResult failRes = postgres.execInContainer(
-                    "psql", "-U", "cudx", "-d", "legacy_db", "-v", "ON_ERROR_STOP=1", "--single-transaction",
-                    "-c", "CREATE TABLE platform_admin.tmp_should_rollback(id INT); SELECT 1 / 0;");
-            assertNotEquals(0, failRes.getExitCode(), "failing migration must exit non-zero");
-
-            try (Connection conn = DriverManager.getConnection(jdbcLegacyUrl, postgres.getUsername(), postgres.getPassword());
-                 Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='platform_admin' "
-                                 + "AND table_name='tmp_should_rollback'")) {
-                assertTrue(rs.next());
-                assertEquals(0, rs.getInt(1), "single-transaction must roll back earlier DDL on failure");
             }
         }
     }
