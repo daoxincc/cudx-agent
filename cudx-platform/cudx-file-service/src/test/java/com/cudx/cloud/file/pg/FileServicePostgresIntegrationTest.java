@@ -18,7 +18,13 @@ import com.cudx.cloud.file.service.impl.FileGcScheduler;
 import com.cudx.cloud.file.service.FileStorageService;
 import com.cudx.cloud.file.mapper.FileObjectMapper;
 import com.cudx.cloud.file.service.impl.FileStorageServiceImpl;
+import com.cudx.cloud.file.enums.FileErrorCode;
+import io.minio.GetObjectArgs;
+import io.minio.GetObjectResponse;
 import io.minio.MinioClient;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import java.time.Duration;
 import io.minio.RemoveObjectArgs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +59,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -103,6 +113,9 @@ class FileServicePostgresIntegrationTest {
 
     @MockitoBean(name = "minioClient")
     private MinioClient storage;
+
+    @MockitoBean
+    private StringRedisTemplate tickets;
 
     private final UUID taskId = UuidV7Util.nextId();
 
@@ -273,6 +286,7 @@ class FileServicePostgresIntegrationTest {
         BusinessException pubEx = assertThrows(BusinessException.class,
                 () -> fileStorageService.downloadPublicStream(privateFileId));
         assertEquals(404, pubEx.getCode());
+        assertEquals(FileErrorCode.PUBLIC_FILE_NOT_FOUND.messageCode(), pubEx.getMessageCode());
 
         // 租户 B 管理员尝试获取租户 A 文件元数据必须被拒绝（404）
         UserContextHolder.set(new UserContext(
@@ -283,6 +297,8 @@ class FileServicePostgresIntegrationTest {
         BusinessException crossTenantEx = assertThrows(BusinessException.class,
                 () -> fileStorageService.getFile(privateFileId));
         assertEquals(404, crossTenantEx.getCode());
+        assertEquals(FileErrorCode.FILE_NOT_FOUND_OR_NO_ACCESS.messageCode(), crossTenantEx.getMessageCode());
+        verifyNoInteractions(storage, tickets);
     }
 
     /**
@@ -471,5 +487,81 @@ class FileServicePostgresIntegrationTest {
         ReflectionTestUtils.invokeMethod(scheduler, "executeClaimedTask", current);
         assertEquals(FileGcTaskStatus.DONE.name(), tasks.selectById(taskId).getStatus());
         verify(storage).removeObject(any(RemoveObjectArgs.class));
+    }
+
+    /** 验证分享链接签发、匿名下载及文件删除后的立即失效。 */
+    @Test
+    void sharePrivateFileUntilDeleted() throws Exception {
+        UUID id = insertFile(tenantA, UuidV7Util.nextId(), "u-alice", false);
+        FileObjectEntity file = fileObjectMapper.selectById(id);
+        UserContextHolder.set(new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), true,
+                null, null, DataScopeType.ALL, Set.of()));
+        ValueOperations<String, String> values = mock();
+        when(tickets.opsForValue()).thenReturn(values);
+        var link = fileStorageService.createShareLink(id, 1);
+        assertEquals(60, link.expirySeconds());
+        assertTrue(link.shareUrl().startsWith("/api/v1/files/share/"));
+        String ticket = link.shareUrl().substring("/api/v1/files/share/".length());
+        String key = "cudx:file:share:" + ticket;
+        String payload = tenantA + ":" + id;
+        verify(values).set(key, payload, Duration.ofSeconds(60));
+        when(values.get(key)).thenReturn(payload);
+        UserContextHolder.clear();
+        GetObjectResponse stream = mock();
+        when(storage.getObject(argThat((GetObjectArgs args) -> file.getBucketName().equals(args.bucket())
+                && file.getObjectKey().equals(args.object())))).thenReturn(stream);
+        var download = fileStorageService.downloadSharedStream(ticket);
+        assertEquals(stream, download.inputStream());
+        assertEquals(file.getOriginalName(), download.originalName());
+        verify(storage).getObject(any(GetObjectArgs.class));
+
+        jdbcTemplate.update("UPDATE file_storage.file_object SET deleted = TRUE WHERE id = ?", id);
+        assertShareError(ticket, FileErrorCode.FILE_NOT_FOUND_OR_DELETED);
+        verifyNoMoreInteractions(storage);
+    }
+
+    /** 校验无效、过期、损坏和错租户凭据均无法读取对象。 */
+    @Test
+    void rejectInvalidTickets() {
+        assertShareError("bad", FileErrorCode.SHARE_LINK_INVALID);
+        verifyNoInteractions(tickets);
+        ValueOperations<String, String> values = mock();
+        when(tickets.opsForValue()).thenReturn(values);
+        String missing = UUID.randomUUID().toString();
+        assertShareError(missing, FileErrorCode.SHARE_LINK_NOT_FOUND);
+        verify(values).get("cudx:file:share:" + missing);
+        String invalid = UUID.randomUUID().toString();
+        when(values.get("cudx:file:share:" + invalid)).thenReturn(tenantA + ":bad-id");
+        assertShareError(invalid, FileErrorCode.SHARE_LINK_INVALID);
+        String other = UUID.randomUUID().toString();
+        UUID id = insertFile(tenantA, UuidV7Util.nextId(), "u-alice", false);
+        when(values.get("cudx:file:share:" + other)).thenReturn(tenantB + ":" + id);
+        assertShareError(other, FileErrorCode.FILE_NOT_FOUND_OR_DELETED);
+        verifyNoInteractions(storage);
+    }
+
+    /** 凭据服务读写失败时拒绝分享和下载。 */
+    @Test
+    void rejectShareWhenTicketStoreFails() {
+        UUID id = insertFile(tenantA, UuidV7Util.nextId(), "u-alice", false);
+        UserContextHolder.set(new UserContext("u-alice", "alice", tenantA, Set.of(), Set.of(), true,
+                null, null, DataScopeType.ALL, Set.of()));
+        when(tickets.opsForValue()).thenThrow(new IllegalStateException("模拟凭据服务故障"));
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> fileStorageService.createShareLink(id, 600));
+        assertEquals(FileErrorCode.SHARE_SERVICE_UNAVAILABLE.messageCode(), denied.getMessageCode());
+        assertShareError(UUID.randomUUID().toString(), FileErrorCode.SHARE_SERVICE_UNAVAILABLE);
+        verifyNoInteractions(storage);
+    }
+
+    /**
+     * 核验分享下载失败的业务语义。
+     * @param ticket 分享凭据
+     * @param expected 预期错误码
+     */
+    private void assertShareError(String ticket, FileErrorCode expected) {
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> fileStorageService.downloadSharedStream(ticket));
+        assertEquals(expected.messageCode(), error.getMessageCode());
     }
 }
