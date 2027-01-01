@@ -248,9 +248,16 @@ public class GatewayAuthScopeResolver {
                     return Mono.just(Optional.empty());
                 })
                 // 在共享回源结果前复核版本，避免响应传输期间的撤销被旧快照覆盖。
-                .filterWhen(result -> result.isEmpty() || !result.get().active()
-                        ? Mono.just(true)
-                        : isCurrentVersion(tenantId, claims.userId(), result.get().version()))
+                .filterWhen(result -> {
+                    if (result.isEmpty()) {
+                        // 降级前确认回源期间权限未变，防止其他节点已撤销权限后仍沿用旧声明。
+                        return failOpen ? isCurrentVersion(tenantId, claims.userId(), expectedVersion) : Mono.just(true);
+                    }
+                    AuthScopeSnapshot snapshot = result.get();
+                    return snapshot.active()
+                            ? isCurrentVersion(tenantId, claims.userId(), snapshot.version())
+                            : Mono.just(true);
+                })
                 // 在 cache 通知订阅者前移除已结束的请求，避免同步重试复用刚失败的结果。
                 .doOnTerminate(() -> inFlightRefreshes.remove(flightKey))
                 .cache();
@@ -373,11 +380,11 @@ public class GatewayAuthScopeResolver {
     }
 
     /**
-     * 核对回源快照与当前租户、用户组合版本。明确过期或无法复核时拒绝本次请求。
+     * 核对待使用的权限版本与当前租户、用户组合版本。明确过期或无法复核时拒绝本次请求。
      *
      * @param tenantId 规范化租户编号
      * @param userId 用户编号
-     * @param version 回源快照版本
+     * @param version 回源快照版本或降级前的初始版本
      * @return 是否可应用该快照
      */
     private Mono<Boolean> isCurrentVersion(String tenantId, String userId, String version) {

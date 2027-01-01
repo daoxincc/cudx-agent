@@ -15,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cloud.client.loadbalancer.reactive.ReactorLoadBalancerExchangeFilterFunction;
@@ -43,12 +44,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -287,7 +291,7 @@ class GatewayAuthScopeResolverTest {
         assertFalse(strictProps.resolveScopeRefreshFailOpen());
     }
 
-    private JwtTokenUtil.JwtClaims buildClaims(
+    private static JwtTokenUtil.JwtClaims buildClaims(
             UUID userId,
             UUID activeOrgId,
             String dataScope,
@@ -328,13 +332,8 @@ class GatewayAuthScopeResolverTest {
         second.afterPropertiesSet();
         var writer = new StringRedisTemplate(second);
         try {
-            var props = new OAuth2JwtProperties();
-            props.setSystemScopeUri(scopeUri);
-            props.setDynamicScopeEnabled(true);
-            props.setScopeRefreshFailOpen(true);
-            props.setSessionRedisTimeoutMs(3000);
-            var a = new GatewayAuthScopeResolver(passthroughLb, new ReactiveStringRedisTemplate(first), props, objectMapper);
-            var b = new GatewayAuthScopeResolver(passthroughLb, new ReactiveStringRedisTemplate(second), props, objectMapper);
+            var a = createNode(first, scopeUri);
+            var b = createNode(second, scopeUri);
             when(jwtVerifier.verify("test-session")).thenReturn(Mono.just(claims));
             writer.opsForValue().set(version, "1", Duration.ofMinutes(1));
             serverSnapshot.set(new AuthScopeSnapshot("0:1", true, false, org.toString(), "FIN",
@@ -485,9 +484,98 @@ class GatewayAuthScopeResolverTest {
             scopeStatus = HttpStatus.SERVICE_UNAVAILABLE;
             assertEquals(204, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
             assertEquals(2, forwarded.get());
-            assertEquals(5, serverCalls.get());
+            // 回源期间租户版本改变或复核不可用时，即使允许降级也不能转发旧声明。
+            when(valueOps.multiGet(List.of(tenantKey, userKey))).thenReturn(Mono.just(List.of("2", "2")));
+            assertEquals(401, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+            when(valueOps.multiGet(List.of(tenantKey, userKey))).thenReturn(Mono.error(new IllegalStateException("复核失败")));
+            assertEquals(401, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(2, forwarded.get());
+            assertEquals(7, serverCalls.get());
         } finally {
             server.disposeNow(Duration.ofSeconds(5));
         }
+    }
+
+    /**
+     * 子进程回源期间父进程发布撤销并返回服务不可用，两个进程都必须拒绝旧声明。
+     *
+     * @param directory 子进程日志目录
+     * @throws Exception 子进程启动、等待或读取日志失败
+     */
+    @Test
+    @EnabledIfSystemProperty(named = "cudx.redis.test.port", matches = "[1-9][0-9]{0,4}")
+    void bothProcessesRejectRevocationDuringOutage(@TempDir Path directory) throws Exception {
+        String port = System.getProperty("cudx.redis.test.port");
+        var factory = new LettuceConnectionFactory("127.0.0.1", Integer.parseInt(port));
+        UUID user = UUID.randomUUID();
+        UUID org = UUID.randomUUID();
+        var claims = buildClaims(user, org, DataScopeType.ALL.name(), List.of());
+        String version = AuthScopeCacheConstants.userVersionKey(claims.tenantId(), user.toString());
+        String snapshot = AuthScopeCacheConstants.snapshotKey(claims.tenantId(), user.toString(), org.toString());
+        factory.afterPropertiesSet();
+        var writer = new StringRedisTemplate(factory);
+        Process child = null;
+        try {
+            writer.opsForValue().set(version, "1", Duration.ofMinutes(1));
+            scopeStatus = HttpStatus.SERVICE_UNAVAILABLE;
+            beforeResponse = () -> {
+                writer.opsForValue().set(version, "2", Duration.ofMinutes(1));
+                writer.opsForValue().set(snapshot, objectMapper.writeValueAsString(AuthScopeSnapshot.revoked("0:2")),
+                        Duration.ofMinutes(1));
+            };
+            Path output = directory.resolve("gateway.log");
+            child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+                    "-cp", System.getProperty("java.class.path"), GatewayAuthScopeResolverTest.class.getName(),
+                    port, scopeUri, user.toString(), org.toString())
+                    .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+            assertTrue(child.waitFor(40, TimeUnit.SECONDS));
+            String log = Files.readString(output);
+            assertEquals("2", writer.opsForValue().get(version), log);
+            when(jwtVerifier.verify("test-session")).thenReturn(Mono.just(claims));
+            assertRejected(createNode(factory, scopeUri));
+            assertEquals(1, serverCalls.get());
+            assertEquals(0, child.exitValue(), log);
+        } finally {
+            if (child != null && child.isAlive()) {
+                child.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+            }
+            writer.delete(List.of(version, snapshot));
+            factory.destroy();
+        }
+    }
+
+    /**
+     * 子进程从独立连接读取权限，回源失败后不得采用已撤销的声明。
+     *
+     * @param args 存储端口、回源地址、用户编号及组织编号
+     */
+    public static void main(String[] args) {
+        var factory = new LettuceConnectionFactory("127.0.0.1", Integer.parseInt(args[0]));
+        factory.afterPropertiesSet();
+        try {
+            var claims = buildClaims(UUID.fromString(args[2]), UUID.fromString(args[3]), DataScopeType.ALL.name(), List.of());
+            var node = createNode(factory, args[1]);
+            assertNull(node.resolveLatestClaims(claims).block(Duration.ofSeconds(20)), "回源失败后仍返回了已撤销的声明");
+        } finally {
+            factory.destroy();
+        }
+    }
+
+    /**
+     * 创建启用降级的独立解析节点。
+     *
+     * @param factory 本机共享存储连接工厂
+     * @param uri 模拟系统服务地址
+     * @return 权限解析器
+     */
+    private static GatewayAuthScopeResolver createNode(LettuceConnectionFactory factory, String uri) {
+        var props = new OAuth2JwtProperties();
+        props.setSystemScopeUri(uri);
+        props.setDynamicScopeEnabled(true);
+        props.setScopeRefreshFailOpen(true);
+        props.setSessionRedisTimeoutMs(5000);
+        props.setScopeRefreshTimeoutMs(5000);
+        return new GatewayAuthScopeResolver(null, new ReactiveStringRedisTemplate(factory), props, new ObjectMapper());
     }
 }
