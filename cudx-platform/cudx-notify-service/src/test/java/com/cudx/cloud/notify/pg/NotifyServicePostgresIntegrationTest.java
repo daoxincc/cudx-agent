@@ -1,6 +1,7 @@
 package com.cudx.cloud.notify.pg;
 
 import com.cudx.cloud.api.notify.NotifyStreamConstants;
+import com.cudx.cloud.api.notify.config.NotifyTransportProperties;
 import com.cudx.cloud.api.notify.dto.NoticeInboxItemVO;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
@@ -8,6 +9,7 @@ import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.notify.dto.NoticeInboxQuery;
+import com.cudx.cloud.notify.mq.NotifyStreamConsumer;
 import com.cudx.cloud.notify.service.NotifyService;
 import com.cudx.cloud.notify.push.NotifySseHub;
 import com.cudx.cloud.notify.service.impl.NotifyServiceImpl;
@@ -15,12 +17,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -30,15 +34,18 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -283,5 +290,42 @@ class NotifyServicePostgresIntegrationTest {
     private void cleanTestData() {
         jdbcTemplate.update("DELETE FROM notify_center.notify_recipient WHERE tenant_id IN (?, ?)", tenantA, tenantB);
         jdbcTemplate.update("DELETE FROM notify_center.notify_message WHERE tenant_id IN (?, ?)", tenantA, tenantB);
+    }
+
+    /** 组丢失重放时，同一流记录只入箱一次，内容相同的第二条记录仍须独立投递。 */
+    @Test
+    @EnabledIfSystemProperty(named = "cudx.redis.test.port", matches = "[0-9]+")
+    void groupRecreationDeduplicatesOnlyTheSameRecord() {
+        var factory = new LettuceConnectionFactory("127.0.0.1", Integer.getInteger("cudx.redis.test.port"));
+        factory.afterPropertiesSet();
+        var connection = new StringRedisTemplate(factory);
+        var props = new NotifyTransportProperties();
+        String key = "cudx:notify:test:" + UUID.randomUUID();
+        props.setStreamKey(key);
+        var mapper = new ObjectMapper();
+        var worker = new NotifyStreamConsumer(connection, notifyService, mapper, props, "replay");
+        var command = new NoticeSendCommand(tenantA, null, null, null, null, null, "提醒", "正文",
+                List.of("alice"), null, null, null, null, null, null);
+        var body = Map.of(NotifyStreamConstants.PAYLOAD_FIELD, mapper.writeValueAsString(command));
+        var stream = connection.opsForStream();
+        String group = NotifyStreamConstants.CONSUMER_GROUP;
+        try {
+            stream.add(key, body);
+            worker.start();
+            await().atMost(Duration.ofSeconds(8)).until(() -> notifyService.countUnread(tenantA, "alice") == 1
+                    && stream.pending(key, group).getTotalPendingMessages() == 0);
+            assertTrue(stream.destroyGroup(key, group));
+            stream.add(key, body);
+            // 独立事件作为进度标记，避免在重放完成前读取中间计数。
+            stream.add(key, Map.of(NotifyStreamConstants.PAYLOAD_FIELD,
+                    mapper.writeValueAsString(delivery(List.of("marker")))));
+            await().atMost(Duration.ofSeconds(15)).until(() -> notifyService.countUnread(tenantA, "marker") == 1
+                    && stream.pending(key, group).getTotalPendingMessages() == 0);
+            assertEquals(2L, notifyService.countUnread(tenantA, "alice"));
+        } finally {
+            worker.stop();
+            connection.delete(key);
+            factory.destroy();
+        }
     }
 }

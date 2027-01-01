@@ -21,7 +21,9 @@ import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -259,7 +261,7 @@ public class NotifyStreamConsumer {
         try {
             Object rawPayload = record.getValue().get(NotifyStreamConstants.PAYLOAD_FIELD);
             NoticeSendCommand command = rawPayload == null ? null
-                    : objectMapper.readValue(String.valueOf(rawPayload), NoticeSendCommand.class);
+                    : readCommand(String.valueOf(rawPayload), streamKey, record.getId().getValue());
             if (command == null) {
                 // 与反序列化异常保持一致，不确认空消息，等待重试及死信处理。
                 log.warn("站内信消息缺少有效载荷，保留待重试记录 [id={}]", record.getId());
@@ -270,6 +272,27 @@ public class NotifyStreamConsumer {
         } catch (Exception ex) {
             log.error("处理站内信 Stream 消息失败 [id={}]：{}", record.getId(), ex.getMessage(), ex);
         }
+    }
+
+    /**
+     * 对缺少业务事件号的消息按流和记录编号去重，防止消费组重建或确认失败后重复入箱。
+     *
+     * @param payload 通知载荷
+     * @param streamKey 来源流键
+     * @param recordId 流记录编号
+     * @return 通知命令，空载荷返回空值
+     */
+    private NoticeSendCommand readCommand(String payload, String streamKey, String recordId) {
+        var node = objectMapper.readTree(payload);
+        if (node instanceof ObjectNode body) {
+            var eventId = body.path("bizEventId");
+            if (eventId.isMissingNode() || eventId.isNull() || (eventId.isString() && eventId.asString().isBlank())) {
+                // 使用固定长度的传输标识，相同内容的两次独立发送仍拥有不同的事件号。
+                String source = streamKey + ":" + recordId;
+                body.put("bizEventId", "stream:" + UUID.nameUUIDFromBytes(source.getBytes(StandardCharsets.UTF_8)));
+            }
+        }
+        return objectMapper.treeToValue(node, NoticeSendCommand.class);
     }
 
     /**
