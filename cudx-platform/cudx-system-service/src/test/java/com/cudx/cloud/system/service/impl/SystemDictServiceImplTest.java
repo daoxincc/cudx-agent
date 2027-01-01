@@ -15,6 +15,7 @@ import com.cudx.cloud.system.dto.DictTypeSaveRequest;
 import com.cudx.cloud.system.dto.DictTypeVO;
 import com.cudx.cloud.system.entity.SysDictItemEntity;
 import com.cudx.cloud.system.entity.SysDictTypeEntity;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.system.mapper.SysDictItemMapper;
 import com.cudx.cloud.system.mapper.SysDictTypeMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -58,6 +59,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -433,5 +435,110 @@ class SystemDictServiceImplTest {
         service.retryPendingVersionRefreshes();
         service.retryPendingVersionRefreshes();
         verify(valueOps, times(4)).set(eq(key), anyString(), any(Duration.class));
+    }
+
+    /** 空白编码不得触发查重、写入或缓存操作。 */
+    @Test
+    void blankCodeIsRejectedBeforePersistence() {
+        var request = new DictTypeSaveRequest();
+        request.setDictName("优先级");
+        request.setDictCode("   ");
+        var error = assertThrows(BusinessException.class, () -> service.createType(request));
+        assertEquals(SystemErrorCode.DICT_CODE_REQUIRED.messageCode(), error.getMessageCode());
+        verifyNoInteractions(dictTypeMapper, dictItemMapper, redisProvider);
+    }
+
+    /** 状态非法时不得插入字典或刷新缓存。 */
+    @Test
+    void invalidTypeStatusRejectsInsert() {
+        var request = new DictTypeSaveRequest();
+        request.setDictCode("priority");
+        request.setDictName("优先级");
+        request.setStatus("unknown");
+        var error = assertThrows(BusinessException.class, () -> service.createType(request));
+        assertEquals(SystemErrorCode.DICT_STATUS_INVALID.messageCode(), error.getMessageCode());
+        verify(dictTypeMapper, never()).insert(any(SysDictTypeEntity.class));
+        verifyNoInteractions(dictItemMapper, redisProvider);
+    }
+
+    /** 空白状态使用启用默认值，备注去除首尾空格。 */
+    @Test
+    void blankTypeStatusDefaultsToActive() {
+        var request = new DictTypeSaveRequest();
+        request.setDictCode("priority");
+        request.setDictName("优先级");
+        request.setStatus(" ");
+        request.setRemark("  工单  ");
+        var saved = service.createType(request);
+        assertEquals("ACTIVE", saved.status());
+        assertEquals("工单", saved.remark());
+        verify(dictTypeMapper).insert(any(SysDictTypeEntity.class));
+    }
+
+    /** 父类型不存在时禁止创建孤立字典项。 */
+    @Test
+    void missingTypeRejectsItemCreation() {
+        var error = assertThrows(BusinessException.class, () -> service.createItem("missing", defaultItemRequest()));
+        assertEquals(SystemErrorCode.DICT_TYPE_NOT_FOUND_BY_CODE.messageCode(), error.getMessageCode());
+        verifyNoInteractions(dictItemMapper, redisProvider);
+    }
+
+    /** 类型不存在时不能触发级联删除。 */
+    @Test
+    void missingTypeRejectsCascade() {
+        UUID id = UUID.randomUUID();
+        var error = assertThrows(BusinessException.class, () -> service.deleteTypeCascade(id));
+        assertEquals(SystemErrorCode.DICT_TYPE_NOT_FOUND.messageCode(), error.getMessageCode());
+        verify(dictTypeMapper, never()).deleteById(id);
+        verifyNoInteractions(dictItemMapper, redisProvider);
+    }
+
+    /** 缺失的目标和其他租户的目标都不允许编辑或删除。 */
+    @Test
+    void missingAndForeignItemsAreIndistinguishable() {
+        var foreign = buildItem(UUID.randomUUID(), "priority", "high");
+        foreign.setTenantId("other");
+        UUID missing = UUID.randomUUID();
+        when(dictItemMapper.selectById(missing)).thenReturn(null);
+        when(dictItemMapper.selectById(foreign.getId())).thenReturn(foreign);
+        for (UUID id : List.of(missing, foreign.getId())) {
+            var edit = assertThrows(BusinessException.class, () -> service.updateItem(id, defaultItemRequest()));
+            var removal = assertThrows(BusinessException.class, () -> service.deleteItem(id));
+            assertEquals(SystemErrorCode.DICT_ITEM_NOT_FOUND.messageCode(), edit.getMessageCode());
+            assertEquals(SystemErrorCode.DICT_ITEM_NOT_FOUND.messageCode(), removal.getMessageCode());
+            verify(dictItemMapper, never()).deleteById(id);
+        }
+        verify(dictItemMapper, never()).update(any(SysDictItemEntity.class), any());
+        verifyNoInteractions(dictTypeMapper, redisProvider);
+    }
+
+    /** 重复键值的新增和修改都不能清除原来的默认标记。 */
+    @Test
+    void duplicateValuePreservesExistingDefault() {
+        var item = buildItem(UUID.randomUUID(), "priority", "normal");
+        when(dictItemMapper.selectById(item.getId())).thenReturn(item);
+        when(dictTypeMapper.selectOne(any())).thenReturn(buildType(UUID.randomUUID(), "priority", false));
+        when(dictItemMapper.selectCount(any())).thenReturn(1L);
+
+        var create = assertThrows(BusinessException.class, () -> service.createItem("priority", defaultItemRequest()));
+        var edit = assertThrows(BusinessException.class, () -> service.updateItem(item.getId(), defaultItemRequest()));
+        assertEquals(SystemErrorCode.DICT_ITEM_VALUE_EXISTS.messageCode(), create.getMessageCode());
+        assertEquals(SystemErrorCode.DICT_ITEM_VALUE_EXISTS.messageCode(), edit.getMessageCode());
+        verify(dictItemMapper, never()).insert(any(SysDictItemEntity.class));
+        verify(dictItemMapper, never()).update(any(SysDictItemEntity.class), any());
+        verifyNoInteractions(redisProvider);
+    }
+
+    /**
+     * 构造设置默认项的有效请求。
+     *
+     * @return 高优先级字典项
+     */
+    private DictItemSaveRequest defaultItemRequest() {
+        var request = new DictItemSaveRequest();
+        request.setItemValue("high");
+        request.setItemLabel("高");
+        request.setIsDefault(true);
+        return request;
     }
 }
