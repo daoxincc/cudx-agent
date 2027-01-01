@@ -62,11 +62,16 @@ public class OAuth2SessionService {
         }
         String sessionKey = OAuth2SessionConstants.REDIS_SESSION_PREFIX + jti;
         String owner = userId != null && !userId.isBlank() ? userId : "anonymous";
+        LocalSession previousLocal = localSessions.get(jti);
         try {
             redisTemplate.opsForValue().set(sessionKey, owner, ttl);
             String userSetKey = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + owner;
             redisTemplate.opsForSet().add(userSetKey, jti);
             redisTemplate.expire(userSetKey, Duration.ofDays(7));
+            // 重试成功后仅清理登记前的降级副本，保留并发写入的新会话。
+            if (previousLocal != null) {
+                localSessions.computeIfPresent(jti, (key, current) -> current == previousLocal ? null : current);
+            }
         } catch (Exception ex) {
             log.warn("登记活跃会话至 Redis 失败，已降级写入本地会话表: jti={}, owner={}, reason={}",
                     jti, owner, ex.getMessage());

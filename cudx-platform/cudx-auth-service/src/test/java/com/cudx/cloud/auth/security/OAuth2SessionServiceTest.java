@@ -127,4 +127,19 @@ class OAuth2SessionServiceTest {
         verify(valueOps).set(eq(OAuth2SessionConstants.REDIS_SESSION_PREFIX + "short"), eq("user-1"),
                 argThat((Duration ttl) -> ttl.isPositive() && ttl.compareTo(Duration.ofSeconds(15)) <= 0));
     }
+
+    /** 重试登记成功后，其他节点已撤销的会话不能在本机重复计数。 */
+    @Test
+    void successfulRetryDiscardsLocalSessionAfterRemoteRevocation() {
+        when(redisTemplate.opsForValue()).thenThrow(new IllegalStateException("首次登记失败")).thenReturn(valueOps);
+        when(redisTemplate.opsForSet()).thenReturn(setOps);
+        Instant deadline = Instant.now().plusSeconds(300);
+        service.registerSession("retry", "user-1", deadline);
+        service.registerSession("retry", "user-1", deadline);
+
+        String index = OAuth2SessionConstants.REDIS_USER_SESSIONS_PREFIX + "user-1";
+        verify(setOps).add(index, "retry");
+        when(setOps.members(index)).thenReturn(Set.of());
+        assertEquals(0L, service.revokeAllUserSessions("user-1"));
+    }
 }
