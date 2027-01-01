@@ -6,7 +6,7 @@
 
 数据库用例使用真实测试库。其他用例按各测试类配置使用模拟依赖或本地 HTTP 服务，未覆盖完整部署环境和真实多节点联调。
 
-本轮使用 JDK 25.0.3，编译目标为 Java 21。70 项全部通过，括号内为各项测试数。去重后共 234 个测试，其中 32 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
+本轮使用 JDK 25.0.3，编译目标为 Java 21。71 项全部通过，括号内为各项测试数。去重后共 238 个测试，其中 32 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
 
 ### 批量复测
 
@@ -121,6 +121,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 | INT-11 | 加载默认与严格策略 | 配置绑定正确 | `IntegrationSecurityPropertiesBindingTest` | 通过（1） |
 | INT-12 | 提取重复占位符及无占位符的模板 | 按顺序去重或返回空 | `TemplateRenderUtilTest` | 通过（2） |
 | INT-13 | 遍历集成错误码 | 中英文消息均非空 | `IntegrationErrorI18nTest` | 通过（1） |
+| INT-14 | 以流程设计、管理、调试身份调用端点接口 | 启用列表保留租户，分页默认值正确，管理与调试权限独立，参数正确传递 | `IntegrationEndpointControllerTest` | 通过（4） |
 
 ## 文件服务
 
