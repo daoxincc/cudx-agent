@@ -289,6 +289,16 @@ public class SystemAuthServiceImpl implements SystemAuthService {
      */
     @Override
     public UserProfile getUserProfile(String userIdStr, UUID activeOrgId) {
+        return buildUserProfile(requireActiveUser(userIdStr), activeOrgId, false);
+    }
+
+    /**
+     * 加载并校验当前身份对应的有效用户。
+     *
+     * @param userIdStr 用户标识
+     * @return 已校验状态的用户记录
+     */
+    private SysUserEntity requireActiveUser(String userIdStr) {
         if (userIdStr == null || userIdStr.isBlank()) {
             // 未登录
             throw BusinessException.of(SystemErrorCode.AUTH_NOT_LOGGED_IN);
@@ -309,7 +319,7 @@ public class SystemAuthServiceImpl implements SystemAuthService {
             // 该账号已被禁用，请联系管理员
             throw BusinessException.of(SystemErrorCode.AUTH_ACCOUNT_DISABLED);
         }
-        return buildUserProfile(user, activeOrgId, false);
+        return user;
     }
 
     /**
@@ -320,9 +330,10 @@ public class SystemAuthServiceImpl implements SystemAuthService {
      */
     @Override
     public LoginResult refreshSession(String userIdStr) {
-        UserProfile profile = getUserProfile(userIdStr);
-        SysUserEntity user = userMapper.selectById(profile.id());
-        String tenantId = (user != null && user.getTenantId() != null && !user.getTenantId().isBlank())
+        // 续签使用同一条已校验记录，避免二次查询缺失时将原租户身份误归到默认租户。
+        SysUserEntity user = requireActiveUser(userIdStr);
+        UserProfile profile = buildUserProfile(user, null, false);
+        String tenantId = (user.getTenantId() != null && !user.getTenantId().isBlank())
                 ? user.getTenantId().trim()
                 : DEFAULT_TENANT;
         String token = JwtTokenUtil.generateToken(new JwtTokenUtil.JwtIssueRequest(

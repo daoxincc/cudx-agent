@@ -368,4 +368,40 @@ class SystemAuthServiceImplTest {
         org.setStatus(EnableStatus.ACTIVE.name());
         return org;
     }
+
+    /** 续签不得从第二次查询拼接另一份租户身份。 */
+    @Test
+    void refreshUsesOneUserSnapshot() {
+        var user = buildUser("alice", "sample", EnableStatus.ACTIVE.name());
+        user.setTenantId("tenant-a");
+        when(userMapper.selectById(user.getId())).thenReturn(user).thenReturn(null);
+        when(userAssignmentMapper.selectList(any())).thenReturn(List.of());
+
+        var result = authService.refreshSession(user.getId().toString());
+        var claims = JwtTokenUtil.parseAndVerify(result.accessToken(), JWT_SECRET).orElseThrow();
+        assertEquals("tenant-a", claims.tenantId());
+        assertEquals(user.getId().toString(), claims.userId());
+        verify(userMapper).selectById(user.getId());
+    }
+
+    /** 空身份和错误格式均按业务错误处理。 */
+    @Test
+    void profileRejectsMissingAndMalformedId() {
+        assertEquals(SystemErrorCode.AUTH_NOT_LOGGED_IN.messageCode(),
+                assertThrows(BusinessException.class, () -> authService.getUserProfile(" ")).getMessageCode());
+        assertEquals(SystemErrorCode.AUTH_INVALID_USER_IDENTITY.messageCode(),
+                assertThrows(BusinessException.class, () -> authService.getUserProfile("invalid")).getMessageCode());
+    }
+
+    /** 已删除及已停用用户不可重新签发会话。 */
+    @Test
+    void refreshRequiresActiveUser() {
+        var user = buildUser("alice", "sample", EnableStatus.DISABLED.name());
+        when(userMapper.selectById(user.getId())).thenReturn(null).thenReturn(user);
+        var id = user.getId().toString();
+        assertEquals(SystemErrorCode.AUTH_USER_NOT_FOUND_OR_DELETED.messageCode(),
+                assertThrows(BusinessException.class, () -> authService.refreshSession(id)).getMessageCode());
+        assertEquals(SystemErrorCode.AUTH_ACCOUNT_DISABLED.messageCode(),
+                assertThrows(BusinessException.class, () -> authService.refreshSession(id)).getMessageCode());
+    }
 }
