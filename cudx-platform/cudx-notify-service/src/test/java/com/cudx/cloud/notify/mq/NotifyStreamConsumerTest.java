@@ -6,11 +6,13 @@ import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.notify.service.NotifyService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Range;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.PendingMessage;
@@ -25,6 +27,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+
+import static org.awaitility.Awaitility.await;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,6 +41,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -141,5 +147,48 @@ class NotifyStreamConsumerTest {
         verify(streamOps, never()).acknowledge("stream:notice", "g1", rec1.getId());
         verify(streamOps).acknowledge("stream:notice", "g1", rec2.getId());
         assertNull(consumer.getPendingScanCursor());
+    }
+
+    /** 消费组首次建立前和消费者停机期间入队的通知都必须送达，重启不得重放已确认通知。 */
+    @Test
+    @EnabledIfSystemProperty(named = "cudx.redis.test.port", matches = "[0-9]+")
+    void consumersResumeFromRetainedBacklog() {
+        var factory = new LettuceConnectionFactory("127.0.0.1", Integer.getInteger("cudx.redis.test.port"));
+        factory.afterPropertiesSet();
+        var redis = new StringRedisTemplate(factory);
+        var props = new NotifyTransportProperties();
+        props.setStreamKey("cudx:notify:test:" + UUID.randomUUID());
+        try {
+            consumeQueuedNotice(redis, props, "first");
+            consumeQueuedNotice(redis, props, "second");
+            verify(notifyService, times(2)).persistAndDispatch(any(NoticeSendCommand.class));
+        } finally {
+            redis.delete(props.getStreamKey());
+            factory.destroy();
+        }
+    }
+
+    /**
+     * 先写入消息，再启动一个新消费实例，等待业务处理与消费确认。
+     *
+     * @param redis 隔离测试连接
+     * @param props 随机测试流配置
+     * @param eventId 业务事件号
+     */
+    private void consumeQueuedNotice(StringRedisTemplate redis, NotifyTransportProperties props, String eventId) {
+        var mapper = new ObjectMapper();
+        var command = new NoticeSendCommand("default", null, eventId, null, null, null, "通知", "内容",
+                List.of("u1"), null, null, null, null, null, null);
+        String key = props.getStreamKey();
+        redis.opsForStream().add(key, Map.of(NotifyStreamConstants.PAYLOAD_FIELD, mapper.writeValueAsString(command)));
+        var worker = new NotifyStreamConsumer(redis, notifyService, mapper, props, "test");
+        try {
+            worker.start();
+            verify(notifyService, timeout(5000)).persistAndDispatch(command);
+            await().atMost(Duration.ofSeconds(5)).until(() -> redis.opsForStream()
+                    .pending(key, NotifyStreamConstants.CONSUMER_GROUP).getTotalPendingMessages() == 0);
+        } finally {
+            worker.stop();
+        }
     }
 }

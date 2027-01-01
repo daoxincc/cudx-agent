@@ -278,7 +278,8 @@ public class NotifyStreamConsumer {
      */
     private void ensureGroupExists(String streamKey, String group) {
         try {
-            redisTemplate.opsForStream().createGroup(streamKey, ReadOffset.latest(), group);
+            // 新组从最早保留的消息开始读取，已有组由服务端保留消费进度。
+            redisTemplate.opsForStream().createGroup(streamKey, ReadOffset.from("0-0"), group);
             log.info("已创建 Redis Stream 消费组 [{}]，所属 Stream [{}]", group, streamKey);
         } catch (Exception ex) {
             String msg = ex.getMessage();
