@@ -1,5 +1,6 @@
 package com.cudx.cloud.notify.pg;
 
+import com.cudx.cloud.api.notify.NotifyStreamConstants;
 import com.cudx.cloud.api.notify.dto.NoticeInboxItemVO;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
@@ -7,8 +8,7 @@ import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.notify.dto.NoticeInboxQuery;
-import com.cudx.cloud.notify.mapper.NotifyMessageMapper;
-import com.cudx.cloud.notify.mapper.NotifyRecipientMapper;
+import com.cudx.cloud.notify.service.NotifyService;
 import com.cudx.cloud.notify.push.NotifySseHub;
 import com.cudx.cloud.notify.service.impl.NotifyServiceImpl;
 import org.junit.jupiter.api.AfterEach;
@@ -16,8 +16,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -25,7 +28,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
-import tools.jackson.databind.ObjectMapper;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -36,7 +40,12 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.mock;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 通知中心真实 PostgreSQL 18 集成测试：
@@ -44,6 +53,7 @@ import static org.mockito.Mockito.mock;
  * 2. 验证 {@code pageInbox} / {@code countUnread} / {@code markRead} / {@code deleteRecipient} 在双租户 + 双用户下的行级隔离。
  */
 @ExtendWith(NotifyPostgresEnvAvailableCondition.class)
+@Import(NotifyServiceImpl.class)
 @SpringBootTest(
         classes = NotifyPgTestApplication.class,
         properties = {
@@ -54,8 +64,8 @@ import static org.mockito.Mockito.mock;
 )
 class NotifyServicePostgresIntegrationTest {
 
-    private static final String TENANT_A = "tc_notify_pg_a";
-    private static final String TENANT_B = "tc_notify_pg_b";
+    private final String tenantA = "ntf-a-" + UUID.randomUUID();
+    private final String tenantB = "ntf-b-" + UUID.randomUUID();
 
     private static final String EXTERNAL_URL = System.getProperty("cudx.pg.test.url", "");
     private static final String EXTERNAL_USER = System.getProperty("cudx.pg.test.username", "cudx");
@@ -64,15 +74,19 @@ class NotifyServicePostgresIntegrationTest {
     private static PostgreSQLContainer pgContainer;
 
     @Autowired
-    private NotifyMessageMapper messageMapper;
+    private NotifyService notifyService;
 
     @Autowired
-    private NotifyRecipientMapper recipientMapper;
+    private TransactionTemplate transactions;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    private NotifyServiceImpl notifyService;
+    @MockitoBean
+    private StringRedisTemplate redis;
+
+    @MockitoBean
+    private NotifySseHub hub;
 
     static boolean isDatabaseAvailable() {
         if (!EXTERNAL_URL.isBlank()) {
@@ -166,14 +180,7 @@ class NotifyServicePostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        cleanTestData();
-        notifyService = new NotifyServiceImpl(
-                messageMapper,
-                recipientMapper,
-                mock(StringRedisTemplate.class),
-                mock(NotifySseHub.class),
-                new ObjectMapper()
-        );
+        assertTrue(AopUtils.isAopProxy(notifyService));
     }
 
     @AfterEach
@@ -186,7 +193,7 @@ class NotifyServicePostgresIntegrationTest {
     void idempotentPersistAndStrictRecipientIsolation() {
         String bizEventId = "evt-" + UUID.randomUUID();
         NoticeSendCommand cmdA = new NoticeSendCommand(
-                TENANT_A, null, bizEventId,
+                tenantA, null, bizEventId,
                 NoticeCategory.APPROVAL, NoticeLevel.INFO, NoticeChannel.INBOX,
                 "审批提醒", "请处理单据 #1001", List.of("u-alice", "u-bob"),
                 "WORKFLOW", "1001", "/workflow/tasks",
@@ -198,7 +205,7 @@ class NotifyServicePostgresIntegrationTest {
 
         // 租户 B 使用同一 bizEventId 与同一用户 ID，必须独立落库且互不干扰
         NoticeSendCommand cmdB = new NoticeSendCommand(
-                TENANT_B, null, bizEventId,
+                tenantB, null, bizEventId,
                 NoticeCategory.SYSTEM, NoticeLevel.WARNING, NoticeChannel.INBOX,
                 "租户B公告", "独立租户消息", List.of("u-alice"),
                 "SYSTEM", "2001", null,
@@ -206,29 +213,75 @@ class NotifyServicePostgresIntegrationTest {
         );
         notifyService.persistAndDispatch(cmdB);
 
-        assertEquals(1L, notifyService.countUnread(TENANT_A, "u-alice"));
-        assertEquals(1L, notifyService.countUnread(TENANT_A, "u-bob"));
-        assertEquals(1L, notifyService.countUnread(TENANT_B, "u-alice"));
+        assertEquals(1L, notifyService.countUnread(tenantA, "u-alice"));
+        assertEquals(1L, notifyService.countUnread(tenantA, "u-bob"));
+        assertEquals(1L, notifyService.countUnread(tenantB, "u-alice"));
 
         // 租户 A 的 alice 查询收件箱并标记已读，绝不影响 bob 与租户 B 的 alice
-        PageResult<NoticeInboxItemVO> aliceInbox = notifyService.pageInbox(TENANT_A, "u-alice", new NoticeInboxQuery());
+        PageResult<NoticeInboxItemVO> aliceInbox = notifyService.pageInbox(tenantA, "u-alice", new NoticeInboxQuery());
         assertEquals(1L, aliceInbox.total());
         UUID aliceRecipientId = aliceInbox.records().get(0).recipientRecordId();
 
         // bob 越权尝试用 alice 的 recipientId 标记已读或删除，必须无效
-        notifyService.markRead(TENANT_A, "u-bob", aliceRecipientId);
-        notifyService.deleteRecipient(TENANT_A, "u-bob", aliceRecipientId);
-        assertEquals(1L, notifyService.countUnread(TENANT_A, "u-alice"), "bob 越权操作绝不能改变 alice 的未读状态");
+        notifyService.markRead(tenantA, "u-bob", aliceRecipientId);
+        notifyService.deleteRecipient(tenantA, "u-bob", aliceRecipientId);
+        assertEquals(1L, notifyService.countUnread(tenantA, "u-alice"), "bob 越权操作绝不能改变 alice 的未读状态");
 
         // alice 本人标记已读后仅自身归零
-        notifyService.markRead(TENANT_A, "u-alice", aliceRecipientId);
-        assertEquals(0L, notifyService.countUnread(TENANT_A, "u-alice"));
-        assertEquals(1L, notifyService.countUnread(TENANT_A, "u-bob"));
-        assertEquals(1L, notifyService.countUnread(TENANT_B, "u-alice"));
+        notifyService.markRead(tenantA, "u-alice", aliceRecipientId);
+        assertEquals(0L, notifyService.countUnread(tenantA, "u-alice"));
+        assertEquals(1L, notifyService.countUnread(tenantA, "u-bob"));
+        assertEquals(1L, notifyService.countUnread(tenantB, "u-alice"));
     }
 
+    /** 后续收件人写入失败时，消息和首位收件人都应回滚，重试可正常送达。 */
+    @Test
+    void invalidSecondRecipientRollsBackEntireDelivery() {
+        var invalid = delivery(List.of("alice", "x".repeat(65)));
+        assertThrows(DataIntegrityViolationException.class, () -> notifyService.persistAndDispatch(invalid));
+        assertEquals(0L, notifyService.countUnread(tenantA, "alice"));
+        verifyNoInteractions(redis, hub);
+
+        // 相同业务事件应能再次投递，防止只回滚收件人却残留消息主体。
+        notifyService.persistAndDispatch(delivery(List.of("alice")));
+        assertEquals(1L, notifyService.countUnread(tenantA, "alice"));
+        verify(redis).convertAndSend(eq(NotifyStreamConstants.PUSH_TOPIC), anyString());
+    }
+
+    /** 外层事务回滚时不得广播，提交后仅向去重后的收件人广播一次。 */
+    @Test
+    void dispatchOnlyAfterOuterCommit() {
+        var command = delivery(List.of(" alice ", "alice", " "));
+        transactions.executeWithoutResult(status -> {
+            notifyService.persistAndDispatch(command);
+            assertEquals(1L, notifyService.countUnread(tenantA, "alice"));
+            verifyNoInteractions(redis, hub);
+            status.setRollbackOnly();
+        });
+        assertEquals(0L, notifyService.countUnread(tenantA, "alice"));
+        verifyNoInteractions(redis, hub);
+        transactions.executeWithoutResult(status -> {
+            notifyService.persistAndDispatch(command);
+            verifyNoInteractions(redis, hub);
+        });
+        verify(redis).convertAndSend(eq(NotifyStreamConstants.PUSH_TOPIC), anyString());
+        assertEquals(1L, notifyService.countUnread(tenantA, "alice"));
+    }
+
+    /**
+     * 创建同一业务事件的投递命令。
+     *
+     * @param recipients 收件人列表
+     * @return 投递命令
+     */
+    private NoticeSendCommand delivery(List<String> recipients) {
+        return new NoticeSendCommand(tenantA, null, "delivery", null, null, null, "提醒", "正文",
+                recipients, null, null, null, null, null, Map.of());
+    }
+
+    /** 仅清理本次测试的随机租户数据。 */
     private void cleanTestData() {
-        jdbcTemplate.update("DELETE FROM notify_center.notify_recipient WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
-        jdbcTemplate.update("DELETE FROM notify_center.notify_message WHERE tenant_id IN (?, ?)", TENANT_A, TENANT_B);
+        jdbcTemplate.update("DELETE FROM notify_center.notify_recipient WHERE tenant_id IN (?, ?)", tenantA, tenantB);
+        jdbcTemplate.update("DELETE FROM notify_center.notify_message WHERE tenant_id IN (?, ?)", tenantA, tenantB);
     }
 }
