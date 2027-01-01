@@ -152,21 +152,27 @@ public class PromptServiceImpl implements PromptService {
 
         templateMapper.update(new LambdaUpdateWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getId, id)
+                .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
                 .set(PromptTemplateEntity::getPublishedVersionId, v1Id));
         return id;
     }
 
     /** 编辑 Prompt 模板基础信息。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     @DataChangeAudit(value = "编辑 Prompt 模板", snapshot = true)
     public void updateTemplate(UUID templateId, SaveTemplateCommand cmd) {
         UserContext ctx = requireUser();
         validateTemplateCommand(cmd);
-        PromptTemplateEntity existing = requireTemplate(templateId, ctx.tenantId());
-        existing.setName(cmd.name().trim());
-        existing.setCategory(normalizeCategory(cmd.category()));
-        existing.setDescription(cmd.description() != null ? cmd.description().trim() : "");
-        templateMapper.updateById(existing);
+        requireTemplate(templateId, ctx.tenantId(), true);
+        // 编辑只影响基础信息，发布指针由版本操作独立维护。
+        templateMapper.update(new LambdaUpdateWrapper<PromptTemplateEntity>()
+                .eq(PromptTemplateEntity::getId, templateId)
+                .eq(PromptTemplateEntity::getTenantId, ctx.tenantId())
+                .set(PromptTemplateEntity::getName, cmd.name().trim())
+                .set(PromptTemplateEntity::getCategory, normalizeCategory(cmd.category()))
+                .set(PromptTemplateEntity::getDescription, cmd.description() != null ? cmd.description().trim() : "")
+                .set(PromptTemplateEntity::getUpdatedAt, OffsetDateTime.now()));
     }
 
     /** 删除 Prompt 模板及其全部版本。 */
@@ -175,7 +181,7 @@ public class PromptServiceImpl implements PromptService {
     @DataChangeAudit(value = "删除 Prompt 模板", snapshot = true)
     public void deleteTemplate(UUID templateId) {
         UserContext ctx = requireUser();
-        requireTemplate(templateId, ctx.tenantId());
+        requireTemplate(templateId, ctx.tenantId(), true);
         versionMapper.delete(new LambdaQueryWrapper<PromptVersionEntity>()
                 .eq(PromptVersionEntity::getTemplateId, templateId)
                 .eq(PromptVersionEntity::getTenantId, ctx.tenantId()));
@@ -188,7 +194,7 @@ public class PromptServiceImpl implements PromptService {
     @Override
     public List<Map<String, Object>> listVersions(UUID templateId) {
         UserContext ctx = requireUser();
-        PromptTemplateEntity tpl = requireTemplate(templateId, ctx.tenantId());
+        PromptTemplateEntity tpl = requireTemplate(templateId, ctx.tenantId(), false);
         List<PromptVersionEntity> versions = versionMapper.selectList(new LambdaQueryWrapper<PromptVersionEntity>()
                 .eq(PromptVersionEntity::getTemplateId, templateId)
                 .eq(PromptVersionEntity::getTenantId, ctx.tenantId())
@@ -219,7 +225,7 @@ public class PromptServiceImpl implements PromptService {
     @DataChangeAudit("新建 Prompt 版本")
     public UUID createVersion(UUID templateId, CreateVersionCommand cmd) {
         UserContext ctx = requireUser();
-        requireTemplate(templateId, ctx.tenantId());
+        requireTemplate(templateId, ctx.tenantId(), true);
         String sysPrompt = cmd.systemPrompt() != null ? cmd.systemPrompt() : "";
         String userPrompt = cmd.userPromptTemplate() != null ? cmd.userPromptTemplate() : "";
         List<PromptVersionEntity> latestList = versionMapper.selectList(new LambdaQueryWrapper<PromptVersionEntity>()
@@ -261,7 +267,7 @@ public class PromptServiceImpl implements PromptService {
     @DataChangeAudit(value = "发布/回滚 Prompt 版本", snapshot = true)
     public void publishVersion(UUID templateId, UUID versionId) {
         UserContext ctx = requireUser();
-        requireTemplate(templateId, ctx.tenantId());
+        requireTemplate(templateId, ctx.tenantId(), true);
         PromptVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<PromptVersionEntity>()
                 .eq(PromptVersionEntity::getId, versionId)
                 .eq(PromptVersionEntity::getTemplateId, templateId)
@@ -273,6 +279,8 @@ public class PromptServiceImpl implements PromptService {
         OffsetDateTime now = OffsetDateTime.now();
         versionMapper.update(new LambdaUpdateWrapper<PromptVersionEntity>()
                 .eq(PromptVersionEntity::getId, versionId)
+                .eq(PromptVersionEntity::getTenantId, ctx.tenantId())
+                .eq(PromptVersionEntity::getTemplateId, templateId)
                 .set(PromptVersionEntity::getPublishedAt, now));
         templateMapper.update(new LambdaUpdateWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getId, templateId)
@@ -524,16 +532,19 @@ public class PromptServiceImpl implements PromptService {
     }
 
     /**
-     * 按租户查询并校验 Prompt 模板存在性及当前用户数据权限范围。
+     * 校验模板归属和访问范围，写入时持有行锁直至事务结束。
      *
-     * @param templateId Prompt 模板主键
-     * @param tenantId   租户标识
-     * @return 已校验权限的 Prompt 模板实体
+     * @param templateId 模板编号
+     * @param tenantId 租户编号
+     * @param forUpdate 是否在写事务内锁定模板
+     * @return 可访问的模板
      */
-    private PromptTemplateEntity requireTemplate(UUID templateId, String tenantId) {
+    private PromptTemplateEntity requireTemplate(UUID templateId, String tenantId, boolean forUpdate) {
+        // 所有写入口先锁模板，再操作版本，防止重复编号、悬空发布指针和孤立版本。
         PromptTemplateEntity entity = templateMapper.selectOne(new LambdaQueryWrapper<PromptTemplateEntity>()
                 .eq(PromptTemplateEntity::getId, templateId)
-                .eq(PromptTemplateEntity::getTenantId, tenantId));
+                .eq(PromptTemplateEntity::getTenantId, tenantId)
+                .last(forUpdate, "FOR UPDATE"));
         if (entity == null) {
             // Prompt 模板不存在或无权操作
             throw BusinessException.of(PlatformAdminErrorCode.PROMPT_TEMPLATE_NOT_FOUND);

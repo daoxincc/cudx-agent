@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -109,7 +110,8 @@ class PromptServiceImplTest {
         // 编辑与删除
         when(templateMapper.selectOne(any())).thenReturn(tpl);
         service.updateTemplate(tplId, new PromptService.SaveTemplateCommand("qa_bot", "QA v2", null, "updated"));
-        verify(templateMapper).updateById(tpl);
+        // 初始化发布指针和编辑基础信息均采用局部更新。
+        verify(templateMapper, times(2)).update(any());
 
         service.deleteTemplate(tplId);
         verify(versionMapper).delete(any());
