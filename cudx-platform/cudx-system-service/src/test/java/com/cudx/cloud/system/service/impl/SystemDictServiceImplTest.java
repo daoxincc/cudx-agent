@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
@@ -43,7 +44,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -187,7 +187,7 @@ class SystemDictServiceImplTest {
         when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
 
-        // 缓存未命中 -> 初始化版本令牌 -> DB 加载 -> 回填带版本令牌的缓存
+        // 缓存未命中 -> 获取已有版本令牌 -> DB 加载 -> 回填带版本令牌的缓存
         SysDictTypeEntity type = buildType(UUID.randomUUID(), "status", false);
         SysDictItemEntity item = buildItem(UUID.randomUUID(), "status", "ACTIVE");
         when(valueOps.get("cudx:dict:ver:default:status")).thenReturn("v-init-1");
@@ -195,15 +195,21 @@ class SystemDictServiceImplTest {
         when(dictTypeMapper.selectOne(any())).thenReturn(type);
         when(dictItemMapper.selectList(any())).thenReturn(List.of(item));
 
-        Map<String, List<DictItemVO>> batch = service.batchListActiveItems("default", List.of("status", "status"));
-        assertEquals(1, batch.get("status").size());
-        verify(valueOps, org.mockito.Mockito.atLeastOnce()).set(anyString(), anyString(), any(java.time.Duration.class));
+        Map<String, List<DictItemVO>> batch = service.batchListActiveItems("default", List.of("status", " status ", "status"));
+        assertEquals(List.of("status"), List.copyOf(batch.keySet()));
+        assertEquals("ACTIVE", batch.get("status").getFirst().value());
+        verify(valueOps).get("cudx:dict:ver:default:status");
+        var key = ArgumentCaptor.forClass(String.class);
+        var json = ArgumentCaptor.forClass(String.class);
+        verify(valueOps).set(key.capture(), json.capture(), any(java.time.Duration.class));
+        assertTrue(key.getValue().startsWith("cudx:dict:default:"));
+        assertTrue(key.getValue().endsWith(":status:vv-init-1"));
 
-        // 缓存命中直接返回
-        String cachedJson = "[{\"dictCode\":\"status\",\"label\":\"启用\",\"value\":\"ACTIVE\",\"tagType\":\"success\",\"cssClass\":\"\",\"isDefault\":true,\"sortOrder\":1}]";
-        when(valueOps.get(org.mockito.ArgumentMatchers.contains(":status:vv-init-1"))).thenReturn(cachedJson);
-        List<DictItemVO> cachedItems = service.listActiveItems("default", "status");
-        assertEquals(1, cachedItems.size());
+        // 回读真实写入的内容，确认命中缓存后不再查库。
+        when(valueOps.get(key.getValue())).thenReturn(json.getValue());
+        assertEquals(batch.get("status"), service.listActiveItems("default", "status"));
+        verify(dictTypeMapper).selectOne(any());
+        verify(dictItemMapper).selectList(any());
 
         // 全量刷新缓存（SCAN 删除 + 重新预热）
         Cursor<String> cursor = mock(Cursor.class);

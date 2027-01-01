@@ -392,7 +392,7 @@ public class SystemDictServiceImpl implements SystemDictService {
         for (String rawCode : dictCodes) {
             if (StringUtils.hasText(rawCode)) {
                 String code = rawCode.trim();
-                result.putIfAbsent(code, listActiveItems(resolvedTenant, code));
+                result.computeIfAbsent(code, key -> listActiveItems(resolvedTenant, key));
             }
         }
         return result;
