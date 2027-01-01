@@ -53,7 +53,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 
 | 用例 | 前置与操作 | 预期结果 | 测试入口 | 结果 |
 | --- | --- | --- | --- | --- |
-| AUTH-01 | 正确、错误、空凭据和生产演示账号登录，切换组织、续签及退出 | 成功返回相应令牌，拒绝无效输入和未启用的授权方式，资料或签发失败时停止写入 | `AuthFacadeServiceImplTest` | 通过（12） |
+| AUTH-01 | 正确、错误、空凭据和生产演示账号登录，切换组织、续签及退出 | 分别验证登录成败及登出审计，续签先保存再移除旧授权，拒绝无效输入和未启用的授权方式，资料或签发失败时停止写入 | `AuthFacadeServiceImplTest` | 通过（12） |
 | AUTH-02 | 传入其他授权方式、缺失参数或带空格的用户名 | 跳过无关请求，拒绝缺参，规范化用户名及范围 | `PasswordGrantAuthenticationConverterTest` | 通过（3） |
 | AUTH-03 | 分别使用未授权客户端、无效用户和有效凭据申请令牌 | 拒绝无效请求，成功保存完整授权，签发不完整不保存 | `PasswordGrantAuthenticationProviderTest` | 通过（4） |
 | AUTH-04 | 按用户名或用户与组织加载正常、缺失、禁止访问的用户 | 权限映射正确，异常按场景区分 | `CudxUserDetailsServiceTest` | 通过（3） |

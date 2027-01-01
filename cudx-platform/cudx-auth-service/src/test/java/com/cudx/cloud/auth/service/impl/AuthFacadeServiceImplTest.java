@@ -1,6 +1,10 @@
 package com.cudx.cloud.auth.service.impl;
 
 import com.cudx.cloud.api.audit.AuditReporter;
+import com.cudx.cloud.api.audit.dto.LoginAuditEventRequest;
+import com.cudx.cloud.api.audit.enums.LoginAuditEventType;
+import com.cudx.cloud.common.audit.AuditStatus;
+import org.mockito.ArgumentCaptor;
 import com.cudx.cloud.api.system.client.SystemAuthClient;
 import com.cudx.cloud.auth.dto.OAuth2LoginResponse;
 import com.cudx.cloud.auth.dto.OAuth2TokenResponse;
@@ -54,6 +58,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
@@ -142,6 +147,12 @@ class AuthFacadeServiceImplTest {
         assertEquals(401,
                 assertThrows(BusinessException.class, () -> service.login("alice", "wrong")).getHttpStatus());
 
+        verifyNoInteractions(authorizationService, tokenGenerator, systemAuthClient);
+        var failed = ArgumentCaptor.forClass(LoginAuditEventRequest.class);
+        verify(auditReporter).recordLoginEvent(failed.capture());
+        assertEquals(AuditStatus.FAILED, failed.getValue().status());
+        assertNotNull(failed.getValue().failureReason());
+
         when(passwordEncoder.matches("Strong#123", "{bcrypt}hash")).thenReturn(true);
         when(clientRepository.findByClientId("cudx-web")).thenReturn(client);
         stubTokenGeneration(userId, orgId);
@@ -154,7 +165,17 @@ class AuthFacadeServiceImplTest {
         assertEquals("Bearer", resp.tokenType());
         assertEquals("alice", resp.user().get("username"));
         verify(authorizationService).save(any(OAuth2Authorization.class));
-        verify(auditReporter, org.mockito.Mockito.atLeastOnce()).recordLoginEvent(any());
+        var events = ArgumentCaptor.forClass(LoginAuditEventRequest.class);
+        verify(auditReporter, org.mockito.Mockito.times(2)).recordLoginEvent(events.capture());
+        for (var event : events.getAllValues()) {
+            assertEquals(LoginAuditEventType.LOGIN, event.eventType());
+            assertEquals(user.getTenantId(), event.tenantId());
+            assertEquals(orgId, event.orgId());
+            assertEquals(userId.toString(), event.userId());
+            assertEquals("alice", event.username());
+        }
+        assertEquals(AuditStatus.SUCCESS, events.getValue().status());
+        assertNull(events.getValue().failureReason());
     }
 
     @Test
@@ -258,8 +279,9 @@ class AuthFacadeServiceImplTest {
 
         assertEquals("access-jwt-value", renewed.accessToken());
         assertEquals("refresh-token-value", renewed.refreshToken());
-        verify(authorizationService).remove(existing);
-        verify(authorizationService).save(any(OAuth2Authorization.class));
+        var order = org.mockito.Mockito.inOrder(authorizationService);
+        order.verify(authorizationService).save(any(OAuth2Authorization.class));
+        order.verify(authorizationService).remove(existing);
     }
 
     @Test
@@ -280,18 +302,27 @@ class AuthFacadeServiceImplTest {
         when(authorizationService.findByToken(serialized, OAuth2TokenType.ACCESS_TOKEN)).thenReturn(null);
         service.logout("Bearer " + serialized, null);
         verify(sessionService).revokeSession("jti-logout-1", jwt.getJWTClaimsSet().getSubject());
-        verify(auditReporter).recordLoginEvent(any());
+        var events = ArgumentCaptor.forClass(LoginAuditEventRequest.class);
+        verify(auditReporter).recordLoginEvent(events.capture());
+        assertEquals(LoginAuditEventType.LOGOUT, events.getValue().eventType());
+        assertEquals(jwt.getJWTClaimsSet().getSubject(), events.getValue().userId());
+        assertEquals("alice", events.getValue().username());
 
         // 2) 通过 UserContextHolder 记录登出审计
         UserContextHolder.set(new UserContext(
                 UUID.randomUUID().toString(), "bob", "default",
                 Set.of("USER"), Set.of(), false, null, null, DataScopeType.SELF, Set.of()));
         service.logout(null, null);
+        verify(auditReporter, org.mockito.Mockito.times(2)).recordLoginEvent(events.capture());
+        assertEquals(LoginAuditEventType.LOGOUT, events.getValue().eventType());
+        assertEquals(UserContextHolder.get().userId(), events.getValue().userId());
+        assertEquals("bob", events.getValue().username());
+        assertEquals(AuditStatus.SUCCESS, events.getValue().status());
 
         // 3) 强制踢人
         when(sessionService.revokeAllUserSessions("u-1")).thenReturn(3L);
         assertEquals(3L, service.kickOutUser("u-1"));
-        assertNotNull(service);
+        verify(sessionService).revokeAllUserSessions("u-1");
     }
 
     private void stubTokenGeneration(UUID userId, UUID orgId) {
