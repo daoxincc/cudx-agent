@@ -40,9 +40,18 @@ class RsaKeyManagerTest {
         assertTrue(generated.getKeyID().startsWith("cudx-rsa-"));
 
         // 模拟二次启动命中 Redis 缓存
+        org.mockito.Mockito.verify(valueOps).setIfAbsent(OAuth2SessionConstants.REDIS_RSA_JWK_KEY, generated.toJSONString());
         when(valueOps.get(OAuth2SessionConstants.REDIS_RSA_JWK_KEY)).thenReturn(generated.toJSONString());
         RsaKeyManager second = new RsaKeyManager(redisTemplate);
-        assertEquals(generated.getKeyID(), second.getRsaKey().getKeyID());
+        assertEquals(generated.toPublicJWK(), second.getRsaKey().toPublicJWK());
+        assertTrue(second.getRsaKey().isPrivate());
+
+        // 另一个节点抢先写入时，必须采用已持久化的同一把密钥。
+        when(valueOps.get(OAuth2SessionConstants.REDIS_RSA_JWK_KEY)).thenReturn(null, generated.toJSONString());
+        when(valueOps.setIfAbsent(eq(OAuth2SessionConstants.REDIS_RSA_JWK_KEY), anyString())).thenReturn(false);
+        var winner = new RsaKeyManager(redisTemplate).getRsaKey();
+        assertEquals(generated.toPublicJWK(), winner.toPublicJWK());
+        assertTrue(winner.isPrivate());
     }
 
     @Test

@@ -7,6 +7,7 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 
 import java.util.Set;
@@ -39,8 +40,17 @@ class PasswordGrantAuthenticationConverterTest {
     void convert_throwsWhenUsernameOrPasswordMissing() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setParameter(OAuth2ParameterNames.GRANT_TYPE, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE.getValue());
-        request.setParameter("username", "alice");
-        assertThrows(OAuth2AuthenticationException.class, () -> converter.convert(request));
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("cudx-web", "secret"));
+        for (String missing : new String[]{"username", "password"}) {
+            request.setParameter("username", "alice");
+            request.setParameter("password", "Secret@123");
+            request.removeParameter(missing);
+            assertEquals(OAuth2ErrorCodes.INVALID_REQUEST,
+                    assertThrows(OAuth2AuthenticationException.class, () -> converter.convert(request)).getError().getErrorCode());
+            request.setParameter(missing, "   ");
+            assertEquals(OAuth2ErrorCodes.INVALID_REQUEST,
+                    assertThrows(OAuth2AuthenticationException.class, () -> converter.convert(request)).getError().getErrorCode());
+        }
     }
 
     @Test
@@ -49,14 +59,14 @@ class PasswordGrantAuthenticationConverterTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setParameter(OAuth2ParameterNames.GRANT_TYPE, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE.getValue());
         request.setParameter("username", " alice ");
-        request.setParameter("password", "Secret@123");
-        request.setParameter(OAuth2ParameterNames.SCOPE, "openid profile api");
+        request.setParameter("password", " Secret@123 ");
+        request.setParameter(OAuth2ParameterNames.SCOPE, " openid  profile api openid ");
 
         Authentication auth = converter.convert(request);
 
         PasswordGrantAuthenticationToken token = assertInstanceOf(PasswordGrantAuthenticationToken.class, auth);
         assertEquals("alice", token.getUsername());
-        assertEquals("Secret@123", token.getPassword());
+        assertEquals(" Secret@123 ", token.getPassword());
         assertEquals(Set.of("openid", "profile", "api"), token.getScopes());
     }
 }
