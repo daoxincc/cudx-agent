@@ -4,19 +4,20 @@
 
 | 编号 | 测试类（省略 Test 后缀） | 用例数 | 核心判定 |
 | --- | --- | ---: | --- |
-| PA-01 | AgentAppServiceImpl | 3 | 应用生命周期、授权查询、运行配置合并与权限 |
+| PA-01 | AgentAppServiceImpl | 5 | 应用生命周期、授权查询、运行配置合并与权限 |
 | PA-02 | AgentAppTenantIsolation | 8 | 跨租户写入无副作用，禁用应用、私有范围、角色白名单、组织范围、草稿调试与缺少身份时拒绝访问 |
 | PA-03 | ModelAdminServiceImpl | 13 | 供应商与模型维护、探活、批量导入、三类协议的远端发现、去重、异常返回和运行配置 |
 | PA-04 | PromptServiceImpl | 10 | 模板与版本维护、发布、按编码和版本渲染、空值占位符、特殊字符、参数错误和失效元数据 |
-| PA-05 | TokenQuotaServiceImpl、TokenQuotaServiceExtended | 5 | 策略优先级和角色合并、额度查询、工作流费用归属与账本 |
+| PA-05 | TokenQuotaServiceImpl、TokenQuotaServiceExtended | 9 | 策略优先级和角色合并、额度查询、工作流费用归属、默认记账值与分页过滤 |
 | PA-06 | PlatformAdminErrorI18n | 1 | 错误码均有中英文翻译 |
-| PA-07 | PlatformAdminPostgresIntegration | 7 | 禁用应用与租户隔离、草稿及错关联版本拒绝、绑定资产归属和排序、禁用供应商过滤与模型回退、用量累加与隔离 |
+| PA-07 | PlatformAdminPostgresIntegration | 13 | 禁用应用与租户隔离、草稿及错关联版本拒绝、绑定资产归属和排序、禁用供应商过滤与模型回退、用量累加与隔离、编辑元数据保留发布指针、运行参数边界与回退 |
 | PA-08 | PromptPostgresIntegration | 5 | 两次保存分别生成 v2 和 v3，编辑不覆盖发布，删除后拒绝写入，拒绝同租户错模板及跨租户错关联 |
 | PA-09 | ReleaseBundleGateG3PostgresIntegration | 2 | 模型漂移使评估失效、快照回滚与追踪、工作流输出必填字段和发布门禁 |
 | PA-10 | DatabaseMigrationPostgresIntegration | 1 | 全量初始化、旧库幂等升级和失败回滚，单独依赖 Docker |
 | PA-11 | TokenQuotaController | 5 | 缺少会话或租户时拒绝请求，核对组织、角色、分页默认值及过滤条件 |
 | PA-12 | RuntimeSnapshotEvalCaseExecutor | 11 | 本地 HTTP 核对两种协议的参数与内容，验证快照缺失、空响应、运行时失败、关键词与 JSON 必填字段 |
 | PA-13 | ReleaseBundleInternalController | 5 | 动作和工具编码精确匹配、配置异常拒绝、冻结版本与追踪信息透传 |
+| PA-14 | ReleaseBundleEvaluationCases | 10 | 冻结版本缺失、应用绑定不匹配、工作流契约加载失败、节点归属、专属用例分配与托管断言 |
 
 ## 复跑
 
@@ -30,4 +31,4 @@ mvn -B test -pl $module -am "-Dtest=$tests" "-Dsurefire.failIfNoSpecifiedTests=f
   "-Dcudx.pg.test.password=$env:TEST_PG_PASSWORD"
 ```
 
-`TEST_PG_URL` 使用 JDBC 地址。省略外部数据库配置时需具备 Docker 环境才能运行实库用例。PA-10 使用独立容器执行完整迁移，不能用局部建表结果替代。核对 Surefire 的跳过数，只有 76 项全部执行并通过才算清单全通过。
+`TEST_PG_URL` 使用 JDBC 地址。省略外部数据库配置时需具备 Docker 环境才能运行实库用例。PA-10 使用独立容器执行完整迁移，不能用局部建表结果替代。核对 Surefire 的跳过数，只有 98 项全部执行并通过才算清单全通过。
