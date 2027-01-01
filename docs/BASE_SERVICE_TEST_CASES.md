@@ -2,11 +2,11 @@
 
 清单覆盖七个服务。每个编号对应一个测试类或一个重点方法，按编号核对结果。类级用例包含该类全部测试，AUTH-13 至 AUTH-15 是 AUTH-01 的独立检查点，汇总时只计一次。
 
-在仓库根目录使用 Java 21、Maven 和隔离的 PostgreSQL 18 测试实例。通过 JVM 属性 `cudx.pg.test.url`、`cudx.pg.test.username`、`cudx.pg.test.password` 指定测试库，禁止连接业务库。按下方模块及入口替换占位符，执行 `mvn -B test -pl <模块> -am "-Dtest=<测试入口>" "-Dsurefire.failIfNoSpecifiedTests=false"`。逐项核对本次生成的 Surefire XML，缺报告、执行数量少于清单记录、失败、错误或跳过均不算通过。
+在仓库根目录使用 Java 21、Maven 和隔离的 PostgreSQL 18 测试实例。AUTH-18 还需本机专用 Redis，使用 JVM 属性 `cudx.redis.test.port` 指定端口。通过 JVM 属性 `cudx.pg.test.url`、`cudx.pg.test.username`、`cudx.pg.test.password` 指定测试库，禁止连接业务库。按下方模块及入口替换占位符，执行 `mvn -B test -pl <模块> -am "-Dtest=<测试入口>" "-Dsurefire.failIfNoSpecifiedTests=false"`。逐项核对本次生成的 Surefire XML，缺报告、执行数量少于清单记录、失败、错误或跳过均不算通过。
 
 数据库用例使用真实测试库。其他用例按各测试类配置使用模拟依赖或本地 HTTP 服务，未覆盖完整部署环境和真实多节点联调。
 
-本轮仅复测认证服务，使用 JDK 25.0.3，编译目标为 Java 21。认证服务 17 项共 72 个测试通过，其中 13 个连接隔离的 PostgreSQL 18，失败、错误和跳过均为 0。其他六个服务保留上次回归结果。清单累计 73 项，去重后 253 个测试，其中 32 个使用真实数据库。
+本轮仅复测认证服务，使用 JDK 25.0.3，编译目标为 Java 21。认证服务 18 项共 75 个测试通过，其中 13 个连接隔离的 PostgreSQL 18，3 个连接隔离的 Redis 7，失败、错误和跳过均为 0。其他六个服务保留上次回归结果。清单累计 74 项，去重后 256 个测试，其中 32 个使用 PostgreSQL，3 个使用 Redis。
 
 ## 覆盖率与待验证场景
 
@@ -14,7 +14,7 @@
 
 | 服务 | 测试数 | 行覆盖率 | 分支覆盖率 | 方法覆盖率 | 仍需验证的场景 |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 认证 | 72 | 91.6% | 71.3% | 96.3% | 真实授权存储及跨实例续签和撤销 |
+| 认证 | 75 | 91.6% | 71.8% | 96.3% | 跨进程并发续签与真实网络中断恢复 |
 | 网关 | 34 | 83.4% | 59.7% | 92.3% | 多实例缓存失效和策略同步 |
 | 系统 | 49 | 85.4% | 63.4% | 74.5% | 跨实例字典刷新和管理接口契约 |
 | 通知 | 13 | 88.8% | 76.0% | 83.3% | 真实断网重连及消费节点重启 |
@@ -26,13 +26,13 @@
 
 ### 测试执行核对
 
-清单包含 70 个测试类的 246 个方法。授权策略的一个参数化方法运行 8 组数据，共计 253 次执行。类级核对会拒绝重复的完整用例名、漏跑方法及源码中不存在的结果。方法名按当前 JUnit 普通测试和参数化测试的声明格式识别。若引入动态测试、嵌套类或自定义报告命名，需同步调整核对规则。参数值的业务正确性仍需按场景核验。
+清单包含 71 个测试类的 249 个方法。授权策略的一个参数化方法运行 8 组数据，共计 256 次执行。类级核对会拒绝重复的完整用例名、漏跑方法及源码中不存在的结果。方法名按当前 JUnit 普通测试和参数化测试的声明格式识别。若引入动态测试、嵌套类或自定义报告命名，需同步调整核对规则。参数值的业务正确性仍需按场景核验。
 
 本轮以固定种子 20270101 随机排列类和方法，模块仍串行执行。下方命令使用相同种子。单次乱序通过不能排除其他顺序下的共享状态问题。
 
 ### 批量复测
 
-使用 PowerShell 7，在当前进程预先设置专用测试库的 `CUDX_PG_TEST_URL`、`CUDX_PG_TEST_USERNAME` 和 `CUDX_PG_TEST_PASSWORD` 环境变量。下面的命令从清单提取模块和测试类，在同一次 Maven 构建中串行执行。Maven 按模块依赖排序，核对脚本按表格顺序逐项输出。
+使用 PowerShell 7，在当前进程预先设置专用测试库的 `CUDX_PG_TEST_URL`、`CUDX_PG_TEST_USERNAME` 和 `CUDX_PG_TEST_PASSWORD` 环境变量，并将 `CUDX_REDIS_TEST_PORT` 设为本机隔离实例端口。下面的命令从清单提取模块和测试类，在同一次 Maven 构建中串行执行。Maven 按模块依赖排序，核对脚本按表格顺序逐项输出。
 
 ```powershell
 $plan = Get-Content docs/BASE_SERVICE_TEST_CASES.md -Encoding utf8
@@ -41,6 +41,9 @@ $classes = $plan | ForEach-Object { if ($_ -match '\| `(\w+Test)` \|') { $Matche
 if (!$env:CUDX_PG_TEST_URL -or !$env:CUDX_PG_TEST_USERNAME -or !$env:CUDX_PG_TEST_PASSWORD) {
     throw "请先配置专用测试库"
 }
+if (!$env:CUDX_REDIS_TEST_PORT) {
+    throw "请先配置本机专用 Redis 测试端口"
+}
 $since = [datetime]::UtcNow
 mvn -B -fae test -pl ($modules -join ',') -am "-Dtest=$($classes -join ',')" `
     '-Djunit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random' `
@@ -48,7 +51,7 @@ mvn -B -fae test -pl ($modules -join ',') -am "-Dtest=$($classes -join ',')" `
     '-Djunit.jupiter.execution.order.random.seed=20270101' `
     "-Djacoco.append=false" "-Dsurefire.failIfNoSpecifiedTests=false" "-Djunit.jupiter.execution.parallel.enabled=false" `
     "-Dcudx.pg.test.url=$env:CUDX_PG_TEST_URL" "-Dcudx.pg.test.username=$env:CUDX_PG_TEST_USERNAME" `
-    "-Dcudx.pg.test.password=$env:CUDX_PG_TEST_PASSWORD"
+    "-Dcudx.redis.test.port=$env:CUDX_REDIS_TEST_PORT" "-Dcudx.pg.test.password=$env:CUDX_PG_TEST_PASSWORD"
 $buildExit = $LASTEXITCODE
 ./scripts/check-base-reports.ps1 -Since $since -Coverage
 if ($buildExit) { throw "Maven 构建失败" }
@@ -79,6 +82,9 @@ if ($buildExit) { throw "Maven 构建失败" }
 | AUTH-15 | 续签时注入新授权保存异常 | 错误向调用方传递且原授权未移除 | `AuthFacadeServiceImplTest#refreshKeepsOldSessionOnSaveFailure` | 通过（1） |
 | AUTH-16 | 在 MockMvc 中调用登录、续签、切换组织、退出、下线及策略读写，分别使用匿名、只读和编辑身份 | 校验请求绑定及响应，拒绝请求不调用服务，成功与拒绝后均无上下文残留 | `AuthControllerContractTest` | 通过（6） |
 | AUTH-17 | 通过真实过滤链访问发现文档、公钥、表单登录和令牌端点 | 公开元数据正确，表单保留防伪校验，拒绝非法范围及无效凭据，用户和服务身份、组织范围及授权记录正确 | `AuthorizationServerChainTest` | 通过（9） |
+| AUTH-18 | 两个实例共享真实存储，轮换授权、重试登记及并发下线 | 新旧令牌和会话索引一致，下线不重复计数且不影响其他用户 | `AuthSharedStorageTest` | 通过（3） |
+
+AUTH-18 在同一个 JVM 内使用两个独立连接工厂和两套本地缓存。测试直接调用授权存储的保存与移除方法模拟轮换。首次登记故障通过 Mockito 注入。并发用例在双方读完真实索引后同步，再执行删除。未覆盖 HTTP 续签请求之间的竞争，也未模拟进程退出。
 
 ### 认证过滤链验证范围
 
