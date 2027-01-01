@@ -18,6 +18,9 @@ import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
+import com.cudx.cloud.audit.enums.AuditAlertType;
+import com.cudx.cloud.audit.enums.AuditArchiveStatus;
+import org.mockito.ArgumentCaptor;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.export.core.ExcelExporter;
 import com.cudx.cloud.export.model.ExportFile;
@@ -44,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -117,14 +120,15 @@ class AuditArchiveAndAlertSupportTest {
 
         List<AuditArchiveLogEntity> logs = archiveSupport.runArchive(30, "admin");
         assertEquals(3, logs.size());
-        assertTrue(logs.stream().allMatch(l -> AuditStatus.SUCCESS.name().equals(l.getStatus())));
+        assertTrue(logs.stream().allMatch(l -> AuditArchiveStatus.SUCCESS.name().equals(l.getStatus())));
 
         // 空记录归档跳过
         when(dataChangeMapper.selectList(any())).thenReturn(List.of());
         when(agentTraceMapper.selectList(any())).thenReturn(List.of());
         when(loginLogMapper.selectList(any())).thenReturn(List.of());
         List<AuditArchiveLogEntity> skipped = archiveSupport.runArchive(null, "");
-        assertTrue(skipped.stream().allMatch(l -> "SKIPPED".equals(l.getStatus())));
+        assertEquals(3, skipped.size());
+        assertTrue(skipped.stream().allMatch(l -> AuditArchiveStatus.SKIPPED.name().equals(l.getStatus())));
 
         when(archiveLogMapper.selectList(any())).thenReturn(logs);
         assertEquals(3, archiveSupport.listArchiveLogs().size());
@@ -197,7 +201,11 @@ class AuditArchiveAndAlertSupportTest {
         when(agentTraceMapper.sumSessionTokens("default", "sess-1")).thenReturn(9000L);
         when(alertMapper.selectCount(any())).thenReturn(0L);
         alertSupport.evaluateRealtimeAlerts(event);
-        verify(alertMapper, atLeast(4)).insert(any(AuditAlertEntity.class));
+        var realtime = ArgumentCaptor.forClass(AuditAlertEntity.class);
+        verify(alertMapper, times(4)).insert(realtime.capture());
+        assertEquals(java.util.Set.of(AuditAlertType.TOOL_FAILURE_SPIKE.name(), AuditAlertType.TOKEN_SPIKE.name(),
+                        AuditAlertType.GUARDRAIL_VIOLATION.name(), AuditAlertType.HIGH_RISK_INTENT.name()),
+                realtime.getAllValues().stream().map(AuditAlertEntity::getAlertType).collect(java.util.stream.Collectors.toSet()));
 
         // 登录防暴力破解告警（同账号 + 同 IP）
         AuditLoginLogEntity loginFail = new AuditLoginLogEntity();
@@ -208,11 +216,18 @@ class AuditArchiveAndAlertSupportTest {
         loginFail.setFailureReason("bad password");
         when(loginLogMapper.selectCount(any())).thenReturn(5L);
         alertSupport.evaluateLoginAlerts(loginFail);
-        verify(alertMapper, atLeast(6)).insert(any(AuditAlertEntity.class));
+        var alerts = ArgumentCaptor.forClass(AuditAlertEntity.class);
+        verify(alertMapper, times(6)).insert(alerts.capture());
+        assertEquals(2L, alerts.getAllValues().stream()
+                .filter(entry -> AuditAlertType.LOGIN_BRUTE_FORCE.name().equals(entry.getAlertType())).count());
 
         // 成功登录不触发
         AuditLoginLogEntity loginOk = new AuditLoginLogEntity();
         loginOk.setStatus(AuditStatus.SUCCESS.name());
+        loginOk.setTenantId(loginFail.getTenantId());
+        loginOk.setUsername(loginFail.getUsername());
+        loginOk.setClientIp(loginFail.getClientIp());
         alertSupport.evaluateLoginAlerts(loginOk);
+        verify(alertMapper, times(6)).insert(any(AuditAlertEntity.class));
     }
 }
