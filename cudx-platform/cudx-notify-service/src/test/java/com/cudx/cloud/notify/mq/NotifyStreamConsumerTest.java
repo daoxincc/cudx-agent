@@ -31,10 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -139,6 +138,8 @@ class NotifyStreamConsumerTest {
 
         // 单条死信失败不中断本轮后续第 2 条重试，且满页后遇到空页游标已重置为 null
         verify(notifyService, times(1)).persistAndDispatch(any(NoticeSendCommand.class));
+        verify(streamOps, never()).acknowledge("stream:notice", "g1", rec1.getId());
+        verify(streamOps).acknowledge("stream:notice", "g1", rec2.getId());
         assertNull(consumer.getPendingScanCursor());
     }
 }

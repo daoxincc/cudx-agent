@@ -41,7 +41,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -105,21 +107,27 @@ class NotifySseHubAndStreamConsumerTest {
                 props.getStreamKey(), Map.<Object, Object>of(NotifyStreamConstants.PAYLOAD_FIELD, "{not-json"))
                 .withId(RecordId.of("2-0"));
 
-        CountDownLatch processedLatch = new CountDownLatch(1);
+        var missingPayload = MapRecord.create(props.getStreamKey(), Map.<Object, Object>of("other", "empty"))
+                .withId(RecordId.of("3-0"));
+        var nullPayload = MapRecord.create(props.getStreamKey(), Map.<Object, Object>of(NotifyStreamConstants.PAYLOAD_FIELD, "null"))
+                .withId(RecordId.of("4-0"));
+        CountDownLatch rebuilt = new CountDownLatch(1);
         AtomicInteger readCall = new AtomicInteger(0);
 
         when(redisTemplate.opsForStream()).thenReturn(streamOps);
         when(streamOps.createGroup(anyString(), any(), anyString()))
                 .thenThrow(new RuntimeException("BUSYGROUP Consumer Group name already exists"))
-                .thenReturn("OK");
+                .thenAnswer(inv -> {
+                    rebuilt.countDown();
+                    return "OK";
+                });
         when(streamOps.read(any(Consumer.class), any(StreamReadOptions.class), any(StreamOffset.class)))
                 .thenAnswer(inv -> {
                     int n = readCall.incrementAndGet();
                     if (n == 1) {
-                        return List.of(validRecord, badRecord);
+                        return List.of(validRecord, badRecord, missingPayload, nullPayload);
                     }
                     if (n == 2) {
-                        processedLatch.countDown();
                         throw new RuntimeException("NOGROUP No such key");
                     }
                     Thread.sleep(50);
@@ -130,10 +138,18 @@ class NotifySseHubAndStreamConsumerTest {
                 redisTemplate, notifyService, objectMapper, props, "cudx-notify-test");
         try {
             consumer.start();
-            assertTrue(processedLatch.await(5, TimeUnit.SECONDS), "消费者应在超时前处理首批记录");
-            verify(notifyService, atLeastOnce()).persistAndDispatch(any(NoticeSendCommand.class));
-            verify(streamOps, atLeastOnce()).acknowledge(
-                    eq(props.getStreamKey()), eq(NotifyStreamConstants.CONSUMER_GROUP), eq(RecordId.of("1-0")));
+            assertTrue(rebuilt.await(5, TimeUnit.SECONDS), "缺失消费组后应重建成功");
+            String key = props.getStreamKey();
+            String group = NotifyStreamConstants.CONSUMER_GROUP;
+            verify(streamOps, times(2)).createGroup(eq(key), any(), eq(group));
+            var order = inOrder(notifyService, streamOps);
+            order.verify(notifyService).persistAndDispatch(cmd);
+            order.verify(streamOps).acknowledge(key, group, validRecord.getId());
+            verify(notifyService).persistAndDispatch(any());
+            verify(streamOps).acknowledge(key, group, validRecord.getId());
+            for (var invalid : List.of(badRecord, missingPayload, nullPayload)) {
+                verify(streamOps, never()).acknowledge(key, group, invalid.getId());
+            }
         } finally {
             consumer.stop();
         }

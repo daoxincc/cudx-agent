@@ -256,10 +256,14 @@ public class NotifyStreamConsumer {
     private void handleRecord(String streamKey, String group, MapRecord<String, Object, Object> record) {
         try {
             Object rawPayload = record.getValue().get(NotifyStreamConstants.PAYLOAD_FIELD);
-            if (rawPayload != null) {
-                NoticeSendCommand command = objectMapper.readValue(String.valueOf(rawPayload), NoticeSendCommand.class);
-                notifyService.persistAndDispatch(command);
+            NoticeSendCommand command = rawPayload == null ? null
+                    : objectMapper.readValue(String.valueOf(rawPayload), NoticeSendCommand.class);
+            if (command == null) {
+                // 与反序列化异常保持一致，不确认空消息，等待重试及死信处理。
+                log.warn("站内信消息缺少有效载荷，保留待重试记录 [id={}]", record.getId());
+                return;
             }
+            notifyService.persistAndDispatch(command);
             redisTemplate.opsForStream().acknowledge(streamKey, group, record.getId());
         } catch (Exception ex) {
             log.error("处理站内信 Stream 消息失败 [id={}]：{}", record.getId(), ex.getMessage(), ex);
