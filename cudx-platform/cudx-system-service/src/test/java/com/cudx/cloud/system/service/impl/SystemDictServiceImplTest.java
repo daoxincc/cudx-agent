@@ -44,7 +44,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -244,5 +249,38 @@ class SystemDictServiceImplTest {
         e.setStatus("ACTIVE");
         e.setSortOrder(1);
         return e;
+    }
+
+    /** 字典版本更新失败时直查数据库，补偿成功后恢复缓存且停止重试。 */
+    @Test
+    void retryVersionRefreshRestoresCacheOnlyAfterSuccess() {
+        String versionKey = "cudx:dict:ver:default:status";
+        var removed = buildItem(UUID.randomUUID(), "status", "REMOVED");
+        when(dictItemMapper.selectById(removed.getId())).thenReturn(removed);
+        when(dictTypeMapper.selectOne(any())).thenReturn(buildType(UUID.randomUUID(), "status", false));
+        when(dictItemMapper.selectList(any())).thenReturn(List.of());
+        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        doThrow(new IllegalStateException("更新失败"))
+                .doThrow(new IllegalStateException("首次重试失败"))
+                .doNothing().when(valueOps).set(eq(versionKey), anyString());
+
+        service.deleteItem(removed.getId());
+        verify(redisTemplate).delete(versionKey);
+        service.retryPendingVersionRefreshes();
+        assertTrue(service.listActiveItems("default", "status").isEmpty());
+        verify(valueOps, never()).get(anyString());
+        verify(dictItemMapper).selectList(any());
+
+        service.retryPendingVersionRefreshes();
+        service.retryPendingVersionRefreshes();
+        var versions = ArgumentCaptor.forClass(String.class);
+        verify(valueOps, times(3)).set(eq(versionKey), versions.capture());
+        String current = versions.getValue();
+        when(valueOps.get(versionKey)).thenReturn(current);
+        when(valueOps.get(org.mockito.ArgumentMatchers.endsWith(":status:v" + current))).thenReturn("[]");
+        assertTrue(service.listActiveItems("default", "status").isEmpty());
+        verify(valueOps).get(versionKey);
+        verify(dictItemMapper).selectList(any());
     }
 }
