@@ -302,16 +302,15 @@ public class SystemDictServiceImpl implements SystemDictService {
         String code = existing.getDictCode();
         requireTypeByCode(tenantId, code);
         String newValue = request.getItemValue().trim();
-        if (!Objects.equals(existing.getItemValue(), newValue)) {
-            long duplicate = dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItemEntity>()
-                    .eq(SysDictItemEntity::getTenantId, tenantId)
-                    .eq(SysDictItemEntity::getDictCode, code)
-                    .eq(SysDictItemEntity::getItemValue, newValue)
-                    .ne(SysDictItemEntity::getId, id));
-            if (duplicate > 0) {
-                // 当前字典下已存在相同键值：{0}
-                throw BusinessException.of(SystemErrorCode.DICT_ITEM_VALUE_EXISTS, newValue);
-            }
+        // 等待类型锁期间原值可能已被其他项占用，按加锁后的数据检查重复。
+        long duplicate = dictItemMapper.selectCount(new LambdaQueryWrapper<SysDictItemEntity>()
+                .eq(SysDictItemEntity::getTenantId, tenantId)
+                .eq(SysDictItemEntity::getDictCode, code)
+                .eq(SysDictItemEntity::getItemValue, newValue)
+                .ne(SysDictItemEntity::getId, id));
+        if (duplicate > 0) {
+            // 当前字典下已存在相同键值：{0}
+            throw BusinessException.of(SystemErrorCode.DICT_ITEM_VALUE_EXISTS, newValue);
         }
 
         boolean isDefault = Boolean.TRUE.equals(request.getIsDefault());
@@ -319,22 +318,32 @@ public class SystemDictServiceImpl implements SystemDictService {
             clearDefaultFlag(tenantId, code, id);
         }
 
-        existing.setItemLabel(request.getItemLabel().trim());
+        // 仅写入请求提供的字段，避免用等待锁之前的快照覆盖并发修改的翻译。
+        SysDictItemEntity changes = new SysDictItemEntity();
+        changes.setItemLabel(request.getItemLabel().trim());
         if (request.getI18nLabels() != null) {
-            existing.setI18nLabels(JsonSupport.toJson(objectMapper,
+            changes.setI18nLabels(JsonSupport.toJson(objectMapper,
                     CudxLocaleSupport.sanitizeLabels(request.getI18nLabels()), "{}"));
         }
-        existing.setItemValue(newValue);
-        existing.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
-        existing.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
-        existing.setDefaultItem(isDefault);
-        existing.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
-        existing.setStatus(normalizeStatus(request.getStatus()));
-        existing.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
+        changes.setItemValue(newValue);
+        changes.setTagType(request.getTagType() != null ? request.getTagType().trim() : "");
+        changes.setCssClass(request.getCssClass() != null ? request.getCssClass().trim() : "");
+        changes.setDefaultItem(isDefault);
+        changes.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
+        changes.setStatus(normalizeStatus(request.getStatus()));
+        changes.setRemark(request.getRemark() != null ? request.getRemark().trim() : "");
 
-        dictItemMapper.updateById(existing);
+        int affected = dictItemMapper.update(changes, new LambdaUpdateWrapper<SysDictItemEntity>()
+                .eq(SysDictItemEntity::getTenantId, tenantId)
+                .eq(SysDictItemEntity::getDictCode, code)
+                .eq(SysDictItemEntity::getId, id));
+        // 目标项已被删除或迁移时必须回滚本事务中对原默认项的清理。
+        if (affected != 1) {
+            // 字典项不存在
+            throw BusinessException.of(SystemErrorCode.DICT_ITEM_NOT_FOUND);
+        }
         evictCache(tenantId, code);
-        return existing;
+        return dictItemMapper.selectById(id);
     }
 
     @Override

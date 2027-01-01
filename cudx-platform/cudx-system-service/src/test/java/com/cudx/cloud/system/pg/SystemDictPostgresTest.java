@@ -1,5 +1,6 @@
 package com.cudx.cloud.system.pg;
 
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
@@ -8,6 +9,7 @@ import com.cudx.cloud.system.controller.SystemDictController;
 import com.cudx.cloud.system.dto.DictItemSaveRequest;
 import com.cudx.cloud.system.dto.DictTypeSaveRequest;
 import com.cudx.cloud.system.entity.SysDictItemEntity;
+import com.cudx.cloud.system.enums.SystemErrorCode;
 import com.cudx.cloud.system.service.SystemDictService;
 import com.cudx.cloud.system.service.impl.SystemDictServiceImpl;
 import org.junit.jupiter.api.AfterEach;
@@ -34,7 +36,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,6 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.awaitility.Awaitility.await;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -193,15 +199,96 @@ class SystemDictPostgresTest {
      * @throws Exception 并发请求失败
      */
     private void verifyDefaultRace(boolean editing) throws Exception {
+        createPriorityType();
+        try {
+            race(prepareWrite("first", editing), prepareWrite("second", editing));
+            var items = service.listItems("priority", null, null);
+            assertEquals(2, items.size());
+            var defaults = items.stream().filter(SysDictItemEntity::getDefaultItem).toList();
+            assertEquals(1, defaults.size());
+            assertEquals("second", defaults.getFirst().getItemValue());
+        } finally {
+            cleanTenant();
+        }
+    }
+
+    /**
+     * 目标项在切换期间被删除时应拒绝编辑，并回滚对旧默认项的清理。
+     */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void deletedTargetDoesNotClearPreviousDefault() {
+        createPriorityType();
+        try {
+            prepareWrite("old", false).run();
+            var update = prepareWrite("new", true);
+            var id = service.listItems("priority", null, null).stream()
+                    .filter(item -> "new".equals(item.getItemValue())).findFirst().orElseThrow().getId();
+            var failure = assertThrows(ExecutionException.class, () -> race(() -> service.deleteItem(id), update));
+            var error = assertInstanceOf(BusinessException.class, failure.getCause());
+            assertEquals(SystemErrorCode.DICT_ITEM_NOT_FOUND.messageCode(), error.getMessageKey());
+            var remaining = service.listItems("priority", null, null);
+            assertEquals(1, remaining.size());
+            assertEquals("old", remaining.getFirst().getItemValue());
+            assertEquals(true, remaining.getFirst().getDefaultItem());
+        } finally {
+            cleanTenant();
+        }
+    }
+
+    /**
+     * 后提交的请求省略翻译时，保留并发写入的翻译和本次变更的标签。
+     *
+     * @throws Exception 并发写入失败
+     */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void omittedTranslationsPreserveConcurrentEdit() throws Exception {
+        createPriorityType();
+        try {
+            prepareWrite("high", false).run();
+            var id = service.listItems("priority", null, null).getFirst().getId();
+            var translation = new DictItemSaveRequest();
+            translation.setItemValue("high");
+            translation.setItemLabel("高");
+            translation.setI18nLabels(Map.of("en-US", "High"));
+            var label = new DictItemSaveRequest();
+            label.setItemValue("high");
+            label.setItemLabel("高优先级");
+            race(() -> service.updateItem(id, translation), () -> service.updateItem(id, label));
+            var saved = service.listItems("priority", null, null).getFirst();
+            assertEquals("高优先级", saved.getItemLabel());
+            assertEquals("High", mapper.readTree(saved.getI18nLabels()).path("en-US").asString());
+        } finally {
+            cleanTenant();
+        }
+    }
+
+    /** 创建当前测试租户的字典。 */
+    private void createPriorityType() {
         login(UuidV7Util.nextId().toString());
         var type = new DictTypeSaveRequest();
         type.setDictCode("priority");
         type.setDictName("优先级");
         service.createType(type);
+    }
+
+    /** 独立事务已提交，仅清理本测试随机租户的数据。 */
+    private void cleanTenant() {
+        jdbc.update("DELETE FROM system_admin.sys_dict_item WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM system_admin.sys_dict_type WHERE tenant_id = ?", tenant);
+    }
+
+    /**
+     * 在首个事务提交前发起第二个事务并等待竞争结果。
+     *
+     * @param firstWrite 首次写入
+     * @param secondWrite 并发写入
+     * @throws Exception 并发执行失败
+     */
+    private void race(Runnable firstWrite, Runnable secondWrite) throws Exception {
         var pid = new AtomicInteger();
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var firstWrite = prepareWrite("first", editing);
-            var secondWrite = prepareWrite("second", editing);
             var second = transactions.execute(status -> {
                 firstWrite.run();
                 var result = executor.submit(UserContextHolder.wrap(() ->
@@ -216,15 +303,6 @@ class SystemDictPostgresTest {
                 return result;
             });
             second.get(10, TimeUnit.SECONDS);
-            var items = service.listItems("priority", null, null);
-            assertEquals(2, items.size());
-            var defaults = items.stream().filter(SysDictItemEntity::getDefaultItem).toList();
-            assertEquals(1, defaults.size());
-            assertEquals("second", defaults.getFirst().getItemValue());
-        } finally {
-            // 独立事务已提交，仅清理本测试随机租户的数据。
-            jdbc.update("DELETE FROM system_admin.sys_dict_item WHERE tenant_id = ?", tenant);
-            jdbc.update("DELETE FROM system_admin.sys_dict_type WHERE tenant_id = ?", tenant);
         }
     }
 

@@ -181,11 +181,16 @@ class SystemDictServiceImplTest {
         verify(dictItemMapper).update(any(SysDictItemEntity.class), any());
         verify(dictItemMapper).insert(any(SysDictItemEntity.class));
 
-        when(dictItemMapper.selectById(item.getId())).thenReturn(item);
+        SysDictItemEntity saved = buildItem(item.getId(), "priority", "URGENT");
+        when(dictItemMapper.selectById(item.getId())).thenReturn(item, saved);
+        when(dictItemMapper.update(any(SysDictItemEntity.class), any())).thenReturn(1);
         req.setItemValue("URGENT");
         SysDictItemEntity updated = service.updateItem(item.getId(), req);
         assertEquals("URGENT", updated.getItemValue());
-        verify(dictItemMapper).updateById(item);
+        var writes = ArgumentCaptor.forClass(SysDictItemEntity.class);
+        verify(dictItemMapper, times(3)).update(writes.capture(), any());
+        assertEquals("URGENT", writes.getValue().getItemValue());
+        assertEquals(true, writes.getValue().getDefaultItem());
 
         service.deleteItem(item.getId());
         verify(dictItemMapper).deleteById(item.getId());
