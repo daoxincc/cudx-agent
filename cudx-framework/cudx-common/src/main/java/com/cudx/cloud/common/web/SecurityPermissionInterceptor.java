@@ -74,23 +74,32 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         UserContext context = parseUserContext(request);
-        UserContextHolder.set(context);
+        // preHandle 抛出异常时框架不会回调本拦截器的 afterCompletion，先鉴权再绑定线程。
+        if (handler instanceof HandlerMethod handlerMethod) {
+            checkPermission(context, handlerMethod);
+        }
         AuditRequestContext auditContext = parseAuditRequestContext(request);
+        UserContextHolder.set(context);
         AuditRequestContextHolder.set(auditContext);
         if (auditContext.traceId() != null && !auditContext.traceId().isBlank()) {
             MDC.put(CudxTraceIdConverter.MDC_TRACE_ID_KEY, auditContext.traceId());
         }
+        return true;
+    }
 
-        if (!(handler instanceof HandlerMethod handlerMethod)) {
-            return true;
-        }
-
+    /**
+     * 检查方法或控制器声明的权限，拒绝请求时不写入线程上下文。
+     *
+     * @param context 当前请求解析出的用户身份
+     * @param handlerMethod 目标控制器方法
+     */
+    private void checkPermission(UserContext context, HandlerMethod handlerMethod) {
         RequirePermission annotation = handlerMethod.getMethodAnnotation(RequirePermission.class);
         if (annotation == null) {
             annotation = handlerMethod.getBeanType().getAnnotation(RequirePermission.class);
         }
         if (annotation == null) {
-            return true;
+            return;
         }
 
         if (!context.isAuthenticated()) {
@@ -107,7 +116,6 @@ public class SecurityPermissionInterceptor implements HandlerInterceptor {
             // 权限不足：当前账号缺少所需操作权限
             throw BusinessException.of(CommonErrorCode.AUTH_PERMISSION_DENIED);
         }
-        return true;
     }
 
     /**

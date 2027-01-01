@@ -6,7 +6,7 @@
 
 数据库用例使用真实测试库。其他用例按各测试类配置使用模拟依赖或本地 HTTP 服务，未覆盖完整部署环境和真实多节点联调。
 
-本轮使用 JDK 25.0.3，编译目标为 Java 21。69 项全部通过，括号内为各项测试数。去重后共 217 个测试，其中 25 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
+本轮使用 JDK 25.0.3，编译目标为 Java 21。70 项全部通过，括号内为各项测试数。去重后共 223 个测试，其中 25 个连接 PostgreSQL 18，失败、错误和跳过均为 0。
 
 ### 批量复测
 
@@ -21,7 +21,7 @@ if (!$env:CUDX_PG_TEST_URL -or !$env:CUDX_PG_TEST_USERNAME -or !$env:CUDX_PG_TES
 }
 $since = [datetime]::UtcNow
 mvn -B -fae test -pl ($modules -join ',') -am "-Dtest=$($classes -join ',')" `
-    "-Dsurefire.failIfNoSpecifiedTests=false" "-Djunit.jupiter.execution.parallel.enabled=false" `
+    "-Djacoco.append=false" "-Dsurefire.failIfNoSpecifiedTests=false" "-Djunit.jupiter.execution.parallel.enabled=false" `
     "-Dcudx.pg.test.url=$env:CUDX_PG_TEST_URL" "-Dcudx.pg.test.username=$env:CUDX_PG_TEST_USERNAME" `
     "-Dcudx.pg.test.password=$env:CUDX_PG_TEST_PASSWORD"
 $buildExit = $LASTEXITCODE
@@ -52,6 +52,7 @@ if ($buildExit) { throw "Maven 构建失败" }
 | AUTH-13 | 旧授权存在时切换组织 | 保存新授权之后才移除旧授权 | `AuthFacadeServiceImplTest#switchOrg_revokesOldSessionAndIssuesNewTokens` | 通过（1） |
 | AUTH-14 | 切换组织时注入新授权保存异常 | 原授权未移除，未撤销会话，未记成功审计 | `AuthFacadeServiceImplTest#switchOrgKeepsOldSessionOnSaveFailure` | 通过（1） |
 | AUTH-15 | 续签时注入新授权保存异常 | 错误向调用方传递且原授权未移除 | `AuthFacadeServiceImplTest#refreshKeepsOldSessionOnSaveFailure` | 通过（1） |
+| AUTH-16 | 在 MockMvc 中调用登录、续签、切换组织、退出、下线及策略读写，分别使用匿名、只读和编辑身份 | 校验请求绑定及响应，拒绝请求不调用服务，成功与拒绝后均无上下文残留 | `AuthControllerContractTest` | 通过（6） |
 
 ## 网关服务
 

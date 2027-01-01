@@ -25,7 +25,6 @@ import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -155,8 +154,9 @@ class SecurityPermissionInterceptorTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> signedInterceptor.preHandle(spoofedReq, new MockHttpServletResponse(), protectedHandler));
         assertEquals(401, ex.getCode());
-        assertFalse(UserContextHolder.get().isAuthenticated());
-        assertNull(UserContextHolder.get().tenantId());
+        assertNull(UserContextHolder.get());
+        assertNull(AuditRequestContextHolder.get());
+        assertNull(MDC.get(CudxTraceIdConverter.MDC_TRACE_ID_KEY));
 
         // 2. 附加合法内部签名后放行
         MockHttpServletRequest validReq = authenticatedRequest("sys:user:read");
