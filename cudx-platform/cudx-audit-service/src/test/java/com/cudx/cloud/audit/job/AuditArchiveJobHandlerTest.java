@@ -1,6 +1,8 @@
 package com.cudx.cloud.audit.job;
 
 import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.dto.JobExecuteRequest;
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
 import com.cudx.cloud.api.job.model.JobResult;
 import com.cudx.cloud.audit.entity.AuditArchiveLogEntity;
 import com.cudx.cloud.audit.enums.AuditArchiveStatus;
@@ -42,9 +44,7 @@ class AuditArchiveJobHandlerTest {
         when(auditService.runArchive(90, "cudx-job:auditColdHotArchiveJob")).thenReturn(List.of(batch1, batch2));
 
         AuditArchiveJobHandler handler = new AuditArchiveJobHandler(auditService, objectMapper);
-        JobContext ctx = new JobContext(
-                UUID.randomUUID(), UUID.randomUUID(), "auditColdHotArchiveJob", "auditColdHotArchiveJob",
-                "{\"retentionDays\": 90}", 0, 1, "trace-1");
+        JobContext ctx = context("{\"retentionDays\": 90}");
 
         JobResult res = handler.archiveColdHot(ctx);
         assertTrue(res.ok());
@@ -57,14 +57,10 @@ class AuditArchiveJobHandlerTest {
         when(auditService.runArchive(null, "cudx-job:auditColdHotArchiveJob")).thenReturn(List.of());
         AuditArchiveJobHandler handler = new AuditArchiveJobHandler(auditService, objectMapper);
 
-        JobContext blankCtx = new JobContext(
-                UUID.randomUUID(), UUID.randomUUID(), "auditColdHotArchiveJob", "auditColdHotArchiveJob",
-                "", 0, 1, "trace-2");
+        JobContext blankCtx = context("");
         assertTrue(handler.archiveColdHot(blankCtx).ok());
 
-        JobContext badCtx = new JobContext(
-                UUID.randomUUID(), UUID.randomUUID(), "auditColdHotArchiveJob", "auditColdHotArchiveJob",
-                "{invalid", 0, 1, "trace-3");
+        JobContext badCtx = context("{invalid");
         assertTrue(handler.archiveColdHot(badCtx).ok());
         verify(auditService, org.mockito.Mockito.times(2)).runArchive(null, "cudx-job:auditColdHotArchiveJob");
     }
@@ -82,12 +78,30 @@ class AuditArchiveJobHandlerTest {
         failed.setRecordCount(80L);
         when(auditService.runArchive(null, "cudx-job:auditColdHotArchiveJob"))
                 .thenReturn(List.of(success, skipped, failed));
-        var ctx = new JobContext(UUID.randomUUID(), UUID.randomUUID(), "auditColdHotArchiveJob",
-                "auditColdHotArchiveJob", "", 0, 1, "trace-4");
+        var ctx = context("");
 
         var result = new AuditArchiveJobHandler(auditService, objectMapper).archiveColdHot(ctx);
 
         assertFalse(result.ok());
         assertEquals("归档失败，共处理 3 个批次，失败 1 个批次，归档记录 12 条", result.message());
+    }
+
+    /** 旧版请求缺少租户时不得退回默认租户。 */
+    @Test
+    void missingTenantSkipsArchive() {
+        JobContext ctx = new JobContext(UUID.randomUUID(), UUID.randomUUID(), "auditColdHotArchiveJob",
+                "auditColdHotArchiveJob", "{}", 0, 1, "trace");
+        assertFalse(new AuditArchiveJobHandler(auditService, objectMapper).archiveColdHot(ctx).ok());
+        org.mockito.Mockito.verifyNoInteractions(auditService);
+    }
+
+    /**
+     * 构建携带任务租户的归档上下文。
+     * @param param 任务参数
+     * @return 执行上下文
+     */
+    private JobContext context(String param) {
+        return new JobContext(new JobExecuteRequest(UUID.randomUUID(), UUID.randomUUID(), "auditColdHotArchiveJob",
+                "auditColdHotArchiveJob", param, 0, 1, 60, JobBlockStrategy.SERIAL, "tenant-a", "trace"));
     }
 }

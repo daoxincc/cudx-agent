@@ -598,6 +598,7 @@ public class JobDispatcher {
                 shard.shardTotal(),
                 job.getTimeoutSeconds() != null ? job.getTimeoutSeconds() : 60,
                 JobBlockStrategy.parseOrDefault(job.getBlockStrategy()),
+                job.getTenantId(),
                 logEntity.getTraceId()
         );
         R<String> resp = directRestClient.post()

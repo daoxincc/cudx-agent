@@ -16,6 +16,7 @@ import java.util.UUID;
  * @param shardTotal     分片总数
  * @param timeoutSeconds 执行超时秒数（<=0 表示不限时）
  * @param blockStrategy  阻塞策略（DISCARD_LATER / SERIAL / COVER_EARLY）
+ * @param tenantId       调度端从任务定义读取的所属租户
  * @param traceId        链路追踪 ID
  */
 public record JobExecuteRequest(
@@ -28,6 +29,7 @@ public record JobExecuteRequest(
         int shardTotal,
         int timeoutSeconds,
         JobBlockStrategy blockStrategy,
+        String tenantId,
         String traceId
 ) {
 }

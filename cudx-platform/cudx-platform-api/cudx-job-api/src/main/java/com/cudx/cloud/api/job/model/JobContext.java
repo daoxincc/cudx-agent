@@ -1,5 +1,7 @@
 package com.cudx.cloud.api.job.model;
 
+import com.cudx.cloud.api.job.dto.JobExecuteRequest;
+
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
@@ -25,6 +27,8 @@ public class JobContext {
     private final int shardIndex;
     private final int shardTotal;
     private final String traceId;
+    /** 调度端提供的任务所属租户。 */
+    private final String tenantId;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final ReentrantLock logLock = new ReentrantLock();
     private final StringBuilder logBuffer = new StringBuilder();
@@ -43,14 +47,32 @@ public class JobContext {
      */
     public JobContext(UUID jobId, UUID logId, String jobCode, String handlerName,
                       String param, int shardIndex, int shardTotal, String traceId) {
-        this.jobId = jobId;
-        this.logId = logId;
-        this.jobCode = jobCode;
-        this.handlerName = handlerName;
-        this.param = param;
-        this.shardIndex = shardIndex;
-        this.shardTotal = shardTotal;
-        this.traceId = traceId;
+        this(new JobExecuteRequest(jobId, logId, jobCode, handlerName, param, shardIndex, shardTotal,
+                0, null, null, traceId));
+    }
+
+    /**
+     * 从执行请求提取任务身份与执行参数。
+     * @param request 调度请求
+     */
+    public JobContext(JobExecuteRequest request) {
+        this.jobId = request.jobId();
+        this.logId = request.logId();
+        this.jobCode = request.jobCode();
+        this.handlerName = request.handlerName();
+        this.param = request.param();
+        this.shardIndex = request.shardIndex();
+        this.shardTotal = request.shardTotal();
+        this.traceId = request.traceId();
+        this.tenantId = request.tenantId();
+    }
+
+    /**
+     * 获取调度任务所属租户。
+     * @return 租户编号，旧调度端未传递时为空
+     */
+    public String getTenantId() {
+        return tenantId;
     }
 
     public UUID getJobId() {

@@ -2618,7 +2618,7 @@ VALUES
      'BEAN',
      'cudx-audit-service',
      'auditColdHotArchiveJob',
-     '{"retentionDays":90}',
+     '{}',
      'CRON',
      '0 30 2 * * ?',
      'FAILOVER',

@@ -2,6 +2,10 @@ package com.cudx.cloud.audit.pg;
 
 import com.cudx.cloud.audit.dto.AgentTraceQuery;
 import com.cudx.cloud.audit.controller.AuditController;
+import com.cudx.cloud.api.job.model.JobContext;
+import com.cudx.cloud.api.job.dto.JobExecuteRequest;
+import com.cudx.cloud.api.job.enums.JobBlockStrategy;
+import com.cudx.cloud.audit.job.AuditArchiveJobHandler;
 import com.cudx.cloud.common.security.AuthHeaderConstants;
 import com.cudx.cloud.common.web.CommonGlobalExceptionHandler;
 import com.cudx.cloud.common.web.SecurityPermissionInterceptor;
@@ -74,7 +78,7 @@ import java.util.concurrent.TimeUnit;
  * 以及 {@link AuditServiceImpl#queryAgentTraces(AgentTraceQuery)} 在双租户与 {@code SELF}/{@code ALL} 下的真实 SQL 隔离。
  */
 @ExtendWith(AuditPostgresEnvAvailableCondition.class)
-@Import({AuditPolicyService.class, AuditServiceImpl.class, AuditArchiveExportSupport.class, AuditController.class})
+@Import({AuditPolicyService.class, AuditServiceImpl.class, AuditArchiveExportSupport.class, AuditController.class, AuditArchiveJobHandler.class})
 @SpringBootTest(
         classes = AuditPgTestApplication.class,
         properties = {
@@ -127,6 +131,8 @@ class AuditServicePostgresIntegrationTest {
     private ExcelExporter exporter;
     @Autowired
     private AuditController controller;
+    @Autowired
+    private AuditArchiveJobHandler archiveJob;
     @TempDir
     static Path archiveDir;
 
@@ -463,5 +469,25 @@ class AuditServicePostgresIntegrationTest {
         assertEquals(6, history.size());
         assertEquals(3, history.stream().filter(row -> "SUCCESS".equals(row.getStatus())).count());
         assertEquals(3, history.stream().filter(row -> "SKIPPED".equals(row.getStatus())).count());
+    }
+
+    /** 归档任务应使用调度定义的租户，忽略参数中的租户，结束后恢复原上下文。 */
+    @Test
+    void scheduledArchiveUsesJobTenant() {
+        seedArchiveRows(tenantA);
+        seedArchiveRows(tenantB);
+        policies.savePolicy(tenantA, retention(10), "alice");
+        UserContext previous = new UserContext("u-bob", "bob", tenantB, Set.of(), Set.of(), false);
+        UserContextHolder.set(previous);
+        JobExecuteRequest request = new JobExecuteRequest(UuidV7Util.nextId(), UuidV7Util.nextId(), "audit",
+                "auditColdHotArchiveJob", "{\"tenantId\":\"" + tenantB + "\"}", 0, 1, 60,
+                JobBlockStrategy.SERIAL, tenantA, "trace");
+        assertTrue(archiveJob.archiveColdHot(new JobContext(request)).ok());
+        assertEquals(previous, UserContextHolder.get());
+        assertTrue(auditService.listArchiveLogs().isEmpty());
+        assertEquals(3, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_center.audit_archive_log
+                WHERE tenant_id = ? AND status = 'SUCCESS' AND record_count = 1
+                """, Integer.class, tenantA));
     }
 }

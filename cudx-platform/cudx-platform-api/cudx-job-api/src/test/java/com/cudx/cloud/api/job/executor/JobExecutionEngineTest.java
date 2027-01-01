@@ -50,6 +50,7 @@ class JobExecutionEngineTest {
 
         @CudxJob(value = "sampleHandler", description = "测试处理器")
         public JobResult handle(JobContext ctx) throws InterruptedException {
+            assertEquals("tenant-a", ctx.getTenantId());
             invokeCount.incrementAndGet();
             if (entered != null) {
                 entered.countDown();
@@ -73,7 +74,7 @@ class JobExecutionEngineTest {
 
     private JobExecuteRequest buildRequest(UUID jobId, UUID logId, JobBlockStrategy strategy) {
         return new JobExecuteRequest(
-                jobId, logId, "job-code", "sampleHandler", "{}", 0, 1, 60, strategy, "trace-1");
+                jobId, logId, "job-code", "sampleHandler", "{}", 0, 1, 60, strategy, "tenant-a", "trace-1");
     }
 
     @Test
@@ -445,7 +446,7 @@ class JobExecutionEngineTest {
         try {
             engine.submit(buildRequest(job, UUID.randomUUID(), JobBlockStrategy.SERIAL));
             engine.submit(new JobExecuteRequest(job, UUID.randomUUID(), "job", "sampleHandler", "{}", 0, 1,
-                    1, JobBlockStrategy.SERIAL, "trace"));
+                    1, JobBlockStrategy.SERIAL, "tenant-a", "trace"));
             queued.getLast().run();
             assertEquals(JobHandleStatus.TIMEOUT, results.getFirst().handleStatus());
             assertEquals(0, calls.get());
@@ -594,7 +595,7 @@ class JobExecutionEngineTest {
         });
         try {
             engine.submit(new JobExecuteRequest(UUID.randomUUID(), UUID.randomUUID(), "job", "sampleHandler",
-                    "{}", 0, 1, 1, JobBlockStrategy.DISCARD_LATER, "trace"));
+                    "{}", 0, 1, 1, JobBlockStrategy.DISCARD_LATER, "tenant-a", "trace"));
             assertTrue(terminal.await(5, TimeUnit.SECONDS));
             assertEquals(List.of(JobHandleStatus.TIMEOUT), results);
             assertEquals(0, calls.get());

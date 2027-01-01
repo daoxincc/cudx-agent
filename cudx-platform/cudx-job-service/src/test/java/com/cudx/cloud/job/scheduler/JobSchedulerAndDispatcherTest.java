@@ -34,6 +34,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -102,8 +104,11 @@ class JobSchedulerAndDispatcherTest {
     @Test
     void shouldReuseClaimedLogAndPreserveBroadcastShards() throws Exception {
         AtomicInteger hits = new AtomicInteger(0);
+        AtomicReference<String> deliveredTenant = new AtomicReference<>();
+        ObjectMapper json = new ObjectMapper();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/v1/job-executor/run", ex -> {
+            deliveredTenant.set(json.readTree(ex.getRequestBody()).path("tenantId").asString());
             hits.incrementAndGet();
             byte[] resp = "{\"code\":0,\"data\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "application/json");
@@ -126,6 +131,7 @@ class JobSchedulerAndDispatcherTest {
             when(jobLogMapper.update(any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class))).thenReturn(1);
             // 1. 单实例复用已认领日志，不再 insert 第二条
             JobInfoEntity singleJob = sampleJob(UUID.randomUUID(), "FIRST", 0);
+            singleJob.setTenantId("audit-tenant");
             when(discoveryClient.getInstances("svc")).thenReturn(List.of(inst1));
             JobLogEntity claimedLog = new JobLogEntity();
             claimedLog.setId(UUID.randomUUID());
@@ -137,6 +143,7 @@ class JobSchedulerAndDispatcherTest {
             assertEquals(claimedLog.getId(), returnedId);
             verify(jobLogMapper, never()).insert(any(JobLogEntity.class));
             assertEquals(1, hits.get());
+            assertEquals("audit-tenant", deliveredTenant.get());
 
             // 2. SHARDING_BROADCAST 保留每个分片独立执行语义（第 0 片复用，第 1 片新建）
             JobInfoEntity broadcastJob = sampleJob(UUID.randomUUID(), "SHARDING_BROADCAST", 0);
@@ -155,6 +162,7 @@ class JobSchedulerAndDispatcherTest {
             dispatcher.dispatch(new JobDispatcher.DispatchCommand(
                     broadcastJob, JobTriggerType.RETRY, null, null, 1, retry));
             assertEquals(4, hits.get(), "只重试失败分片");
+            assertEquals(broadcastJob.getTenantId(), deliveredTenant.get());
             assertEquals(1, retry.getShardIndex());
             assertEquals(2, retry.getShardTotal());
         } finally {

@@ -13,7 +13,10 @@ import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import com.cudx.cloud.common.security.UserContext;
+import com.cudx.cloud.common.security.UserContextHolder;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 审计数据冷热分离归档定时任务处理器（接入 {@code cudx-job-service} 统一分布式调度）。
@@ -47,7 +50,13 @@ public class AuditArchiveJobHandler {
     public JobResult archiveColdHot(JobContext context) {
         Integer retentionDays = parseRetentionDays(context.getParam());
         context.log("开始执行审计数据冷热分离归档，保留天数参数={}", retentionDays != null ? retentionDays : "默认配置");
-        List<AuditArchiveLogEntity> logs = auditService.runArchive(retentionDays, "cudx-job:" + context.getJobCode());
+        // 只接受调度端传递的任务租户，避免使用任务参数或复用执行线程上的用户身份。
+        if (!StringUtils.hasText(context.getTenantId())) {
+            return JobResult.fail("未提供任务所属租户，已停止归档");
+        }
+        UserContext tenant = new UserContext(null, null, context.getTenantId().trim(), Set.of(), Set.of(), false);
+        List<AuditArchiveLogEntity> logs = UserContextHolder.runWith(tenant,
+                () -> auditService.runArchive(retentionDays, "cudx-job:" + context.getJobCode()));
         // 失败批次也记录候选行数，仅成功批次可计入已归档数量。
         long failed = logs.stream()
                 .filter(item -> AuditArchiveStatus.FAILED.name().equals(item.getStatus()))

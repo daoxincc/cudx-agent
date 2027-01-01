@@ -146,16 +146,7 @@ public class JobExecutionEngine {
                 ? request.blockStrategy()
                 : JobBlockStrategy.DISCARD_LATER;
 
-        JobContext context = new JobContext(
-                request.jobId(),
-                request.logId(),
-                request.jobCode(),
-                request.handlerName(),
-                request.param(),
-                request.shardIndex(),
-                request.shardTotal(),
-                request.traceId()
-        );
+        JobContext context = new JobContext(request);
         RunningTask newTask = new RunningTask(request.jobId(), request.logId(), context);
 
         AtomicReference<RunningTask> discardedByRef = new AtomicReference<>();
