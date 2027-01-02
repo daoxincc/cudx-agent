@@ -10,6 +10,7 @@ import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
+import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
@@ -21,7 +22,9 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -185,10 +188,40 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         }
     }
 
+    /**
+     * 来源 Agent 解析结果。
+     *
+     * @param agentAppId   来源 Agent 应用 ID
+     * @param agentAppCode 来源 Agent 应用编码
+     * @param ambiguous    是否存在无法唯一归属的多 Agent 歧义
+     */
     private record ResolvedAgentRef(UUID agentAppId, String agentAppCode, boolean ambiguous) {
+        /**
+         * 判断是否解析出有效的来源 Agent 标识。
+         *
+         * @return 包含应用 ID 或非空应用编码时返回 {@code true}
+         */
         boolean hasIdentity() {
             return agentAppId != null || (agentAppCode != null && !agentAppCode.isBlank());
         }
+    }
+
+    /**
+     * Agent 动作实时授权校验上下文。
+     *
+     * @param tenantId     目标租户 ID
+     * @param instanceId   流程实例 ID
+     * @param actionCode   受控动作编码
+     * @param endpointCode 目标写端点编码
+     * @param boundAction  已绑定的受控动作实体（旧四参数入口为 {@code null}）
+     */
+    private record AgentActionAuthContext(
+            String tenantId,
+            UUID instanceId,
+            String actionCode,
+            String endpointCode,
+            WfControlledActionEntity boundAction
+    ) {
     }
 
     @Override
@@ -196,40 +229,51 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         if (action == null) {
             return false;
         }
-        return verifyAgentActionAuthorization(
-                action.getTenantId(), action.getInstanceId(), action.getActionCode(), action.getEndpointCode(), action);
+        return verifyAgentActionAuthorization(new AgentActionAuthContext(
+                action.getTenantId(),
+                action.getInstanceId(),
+                action.getActionCode(),
+                action.getEndpointCode(),
+                action
+        ));
     }
 
     @Override
     public boolean isAgentAuthorizedForAction(String tenantId, UUID instanceId, String actionCode, String endpointCode) {
-        return verifyAgentActionAuthorization(tenantId, instanceId, actionCode, endpointCode, null);
+        return verifyAgentActionAuthorization(new AgentActionAuthContext(
+                tenantId,
+                instanceId,
+                actionCode,
+                endpointCode,
+                null
+        ));
     }
 
     /**
-     * 执行 Agent 动作实时授权校验：依次校验租户隔离、冻结白名单、流程定义节点声明及控制面 Agent 授权。
+     * 执行 Agent 动作实时授权校验：依次校验实例/动作上下文一致性、节点执行绑定、冻结白名单、
+     * 流程图唯一审批节点声明及控制面 Agent 实时授权。
      *
-     * @param tenantId     租户 ID
-     * @param instanceId   流程实例 ID
-     * @param actionCode   受控动作编码
-     * @param endpointCode 目标写端点编码
-     * @param boundAction  已绑定的受控动作实体（可为空）
+     * @param context Agent 动作实时授权校验上下文
      * @return 校验通过返回 {@code true}，任意环节异常或不确定均按 fail-closed 返回 {@code false}
      */
-    private boolean verifyAgentActionAuthorization(
-            String tenantId,
-            UUID instanceId,
-            String actionCode,
-            String endpointCode,
-            WfControlledActionEntity boundAction
-    ) {
-        if (instanceId == null || actionCode == null || actionCode.isBlank()
-                || endpointCode == null || endpointCode.isBlank()) {
+    private boolean verifyAgentActionAuthorization(AgentActionAuthContext context) {
+        if (isBlank(context.tenantId())
+                || context.instanceId() == null
+                || isBlank(context.actionCode())
+                || isBlank(context.endpointCode())) {
             log.warn("Agent 动作授权按 fail-closed 拒绝：缺少必要参数，instanceId={} actionCode={}",
-                    instanceId, actionCode);
+                    context.instanceId(), context.actionCode());
             return false;
         }
+        UUID instanceId = context.instanceId();
+        String normalizedActionCode = context.actionCode().trim();
+        String normalizedEndpointCode = context.endpointCode().trim();
         if (instanceMapper == null || versionMapper == null) {
             log.warn("Agent 动作授权按 fail-closed 拒绝：流程元数据 Mapper 未装配，instanceId={}", instanceId);
+            return false;
+        }
+        WfControlledActionEntity boundAction = context.boundAction();
+        if (boundAction != null && !hasRequiredBoundActionContext(boundAction)) {
             return false;
         }
         try {
@@ -238,12 +282,18 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
                 log.warn("Agent 动作授权按 fail-closed 拒绝：流程实例不存在，instanceId={}", instanceId);
                 return false;
             }
-            String effectiveTenant = tenantId != null && !tenantId.isBlank()
-                    ? tenantId.trim()
-                    : instance.getTenantId();
-            if (effectiveTenant != null && !effectiveTenant.equals(instance.getTenantId())) {
-                log.warn("Agent 动作授权按 fail-closed 拒绝：流程实例租户不匹配，instanceId={}", instanceId);
+            if (!matchesInstanceContext(context, instance)) {
                 return false;
+            }
+            String effectiveTenant = context.tenantId();
+
+            // 实体入口必须按 nodeExecutionId 精确加载并校验绑定审批节点，杜绝借用同图其他节点声明
+            String boundNodeId = null;
+            if (boundAction != null) {
+                boundNodeId = loadBoundApprovalNodeId(boundAction, effectiveTenant);
+                if (boundNodeId == null) {
+                    return false;
+                }
             }
 
             Map<String, Object> frozen = parseJsonMap(instance.getFrozenDependencies());
@@ -252,17 +302,22 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
             if (allowedRaw instanceof Collection<?> allowedList && !allowedList.isEmpty()) {
                 boolean inWhitelist = allowedList.stream()
                         .filter(item -> item != null && !String.valueOf(item).isBlank())
-                        .anyMatch(item -> actionCode.trim().equals(String.valueOf(item).trim()));
+                        .anyMatch(item -> normalizedActionCode.equals(String.valueOf(item).trim()));
                 if (!inWhitelist) {
                     log.warn("Agent 动作授权按 fail-closed 拒绝：actionCode={} 不在实例冻结白名单 allowedActionCodes 中，instanceId={}",
-                            actionCode, instanceId);
+                            normalizedActionCode, instanceId);
                     return false;
                 }
             }
 
-            // 2. 加载实例绑定版本的已发布流程图，核验受控节点声明
+            // 2. 加载实例绑定版本的已发布流程图，核验唯一合法的 APPROVAL 受控节点声明
+            if (instance.getDefinitionId() == null || instance.getVersion() == null) {
+                log.warn("Agent 动作授权按 fail-closed 拒绝：流程实例缺少定义版本引用，instanceId={}", instanceId);
+                return false;
+            }
             WfDefinitionVersionEntity version = versionMapper.selectOne(
                     new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                            .eq(WfDefinitionVersionEntity::getTenantId, effectiveTenant)
                             .eq(WfDefinitionVersionEntity::getDefinitionId, instance.getDefinitionId())
                             .eq(WfDefinitionVersionEntity::getVersion, instance.getVersion()));
             if (version == null || version.getGraphJson() == null || version.getGraphJson().isBlank()) {
@@ -273,29 +328,24 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
             if (graph == null || graph.nodes() == null || graph.nodes().isEmpty()) {
                 return false;
             }
-            WorkflowGraph.WorkflowNode matchedApprovalNode = null;
             List<WorkflowGraph.WorkflowNode> aiAgentNodes = new ArrayList<>();
             for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
-                if (WorkflowNodeType.AI_AGENT.name().equalsIgnoreCase(node.type())) {
+                if (node != null && WorkflowNodeType.AI_AGENT.name().equalsIgnoreCase(node.type())) {
                     aiAgentNodes.add(node);
                 }
-                Map<String, Object> cfg = node.safeConfig();
-                String cfgActionCode = asTrimmedString(cfg.get("controlledActionCode"));
-                String cfgEndpointCode = asTrimmedString(cfg.get("controlledEndpointCode"));
-                if (actionCode.trim().equals(cfgActionCode) && endpointCode.trim().equals(cfgEndpointCode)) {
-                    matchedApprovalNode = node;
-                }
             }
+            WorkflowGraph.WorkflowNode matchedApprovalNode = resolveMatchedApprovalNode(
+                    graph.nodes(), boundNodeId, normalizedActionCode, normalizedEndpointCode);
             if (matchedApprovalNode == null) {
-                log.warn("Agent 动作授权按 fail-closed 拒绝：流程定义 {} v{} 中无节点声明授权 actionCode={} endpointCode={}",
-                        instance.getDefinitionId(), instance.getVersion(), actionCode, endpointCode);
+                log.warn("Agent 动作授权按 fail-closed 拒绝：流程定义 {} v{} 未找到唯一合法审批节点声明，boundNodeId={} actionCode={} endpointCode={}",
+                        instance.getDefinitionId(), instance.getVersion(), boundNodeId, normalizedActionCode, normalizedEndpointCode);
                 return false;
             }
 
             // 3. P0-4：优先按动作创建时固化的来源 Agent 复核（杜绝并行多 Agent 串权），未固化且多 Agent 歧义时 fail-closed
             ResolvedAgentRef agentRef = resolveProposingAgent(boundAction, frozen, matchedApprovalNode, aiAgentNodes);
             if (agentRef.ambiguous()) {
-                log.warn("Agent 动作授权按 fail-closed 拒绝：存在多个 AI_AGENT 节点且无法确定唯一来源归属，instanceId={}",
+                log.warn("Agent 动作授权按 fail-closed 拒绝：无法确定唯一有效的来源智能体，instanceId={}",
                         instanceId);
                 return false;
             }
@@ -307,10 +357,10 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
                 }
                 R<Boolean> authResp = releaseBundleClient.isAgentActionAuthorized(
                         effectiveTenant, agentRef.agentAppId(), agentRef.agentAppCode(),
-                        actionCode.trim(), endpointCode.trim());
+                        normalizedActionCode, normalizedEndpointCode);
                 if (authResp == null || authResp.code() != 0 || !Boolean.TRUE.equals(authResp.data())) {
                     log.warn("Agent 动作授权按 fail-closed 拒绝：Agent（id={}, code={}）未获授权执行 action={} endpoint={}",
-                            agentRef.agentAppId(), agentRef.agentAppCode(), actionCode, endpointCode);
+                            agentRef.agentAppId(), agentRef.agentAppCode(), normalizedActionCode, normalizedEndpointCode);
                     return false;
                 }
             }
@@ -319,6 +369,176 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
             log.warn("Agent 动作授权因异常按 fail-closed 拒绝，instanceId={}，原因：{}", instanceId, ex.getMessage());
             return false;
         }
+    }
+
+    /**
+     * 校验实体入口下受控动作自身及节点执行 Mapper 依赖是否完备。
+     *
+     * @param boundAction 已绑定的受控动作实体
+     * @return 必要字段与 Mapper 均完备时返回 {@code true}，否则返回 {@code false}
+     */
+    private boolean hasRequiredBoundActionContext(WfControlledActionEntity boundAction) {
+        if (nodeExecutionMapper == null) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：节点执行 Mapper 未装配，instanceId={}",
+                    boundAction.getInstanceId());
+            return false;
+        }
+        if (boundAction.getNodeExecutionId() == null) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：受控动作缺少绑定节点执行 ID，instanceId={}",
+                    boundAction.getInstanceId());
+            return false;
+        }
+        if (isBlank(boundAction.getTenantId())
+                || boundAction.getOrgId() == null
+                || isBlank(boundAction.getStarterId())) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：受控动作缺少租户/组织/发起人绑定信息，instanceId={}",
+                    boundAction.getInstanceId());
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 校验流程实例与当前授权请求（实体入口含租户、实例、组织、发起人）是否严格一致。
+     *
+     * @param context  Agent 动作授权校验上下文
+     * @param instance 已加载的流程实例实体
+     * @return 一致返回 {@code true}，否则返回 {@code false}
+     */
+    private boolean matchesInstanceContext(AgentActionAuthContext context, WfInstanceEntity instance) {
+        if (!context.instanceId().equals(instance.getId()) || !context.tenantId().equals(instance.getTenantId())) {
+            log.warn("流程实例或租户不匹配，拒绝动作授权，instanceId={}", context.instanceId());
+            return false;
+        }
+        WfControlledActionEntity action = context.boundAction();
+        if (action != null && (!action.getOrgId().equals(instance.getOrgId())
+                || !action.getStarterId().equals(instance.getStarterId()))) {
+            log.warn("流程实例组织或发起人与动作不一致，拒绝动作授权，instanceId={}", context.instanceId());
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 按受控动作的 {@code nodeExecutionId} 精确加载并校验绑定节点执行记录。
+     *
+     * @param boundAction     已绑定的受控动作实体
+     * @param effectiveTenant 已校验一致的有效租户 ID
+     * @return 校验通过返回非空流程图节点 ID，否则返回 {@code null}
+     */
+    private String loadBoundApprovalNodeId(WfControlledActionEntity boundAction, String effectiveTenant) {
+        UUID nodeExecutionId = boundAction.getNodeExecutionId();
+        WfNodeExecutionEntity nodeExecution = nodeExecutionMapper.selectById(nodeExecutionId);
+        if (nodeExecution == null) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：关联节点执行记录不存在，nodeExecutionId={} instanceId={}",
+                    nodeExecutionId, boundAction.getInstanceId());
+            return null;
+        }
+        if (!nodeExecutionId.equals(nodeExecution.getId())) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：节点执行记录 ID 不一致，expectedId={} actualId={}",
+                    nodeExecutionId, nodeExecution.getId());
+            return null;
+        }
+        if (isBlank(nodeExecution.getTenantId()) || !effectiveTenant.equals(nodeExecution.getTenantId())) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：节点执行记录租户不匹配，nodeExecutionId={} instanceId={}",
+                    nodeExecutionId, boundAction.getInstanceId());
+            return null;
+        }
+        if (!boundAction.getInstanceId().equals(nodeExecution.getInstanceId())) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：节点执行记录所属实例不匹配，nodeExecutionId={} expectedInstanceId={} actualInstanceId={}",
+                    nodeExecutionId, boundAction.getInstanceId(), nodeExecution.getInstanceId());
+            return null;
+        }
+        if (!isApprovalNodeType(nodeExecution.getNodeType())) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：节点执行记录非审批节点类型，nodeExecutionId={} nodeType={}",
+                    nodeExecutionId, nodeExecution.getNodeType());
+            return null;
+        }
+        if (isBlank(nodeExecution.getNodeId())) {
+            log.warn("Agent 动作授权按 fail-closed 拒绝：节点执行记录缺少流程图节点 ID，nodeExecutionId={}",
+                    nodeExecutionId);
+            return null;
+        }
+        return nodeExecution.getNodeId();
+    }
+
+    /**
+     * 在流程图中定位并校验唯一合法的受控审批节点声明。
+     * <p>
+     * 实体入口仅允许 {@code boundNodeId} 在流程图中对应唯一 {@code APPROVAL} 节点且同时匹配动作与端点，
+     * 禁止借用同图其他节点声明；旧四参数无绑定入口仅允许图中唯一一个 {@code APPROVAL} 节点匹配动作与端点，
+     * 多节点重复声明或无合法审批节点一律按 fail-closed 拒绝。
+     *
+     * @param nodes                  流程图全部节点列表
+     * @param boundNodeId            实体入口绑定的流程图节点 ID（无绑定时为 {@code null}）
+     * @param normalizedActionCode   规范化后的受控动作编码
+     * @param normalizedEndpointCode 规范化后的目标写端点编码
+     * @return 唯一匹配的审批节点定义，不匹配或存在歧义时返回 {@code null}
+     */
+    private WorkflowGraph.WorkflowNode resolveMatchedApprovalNode(
+            List<WorkflowGraph.WorkflowNode> nodes,
+            String boundNodeId,
+            String normalizedActionCode,
+            String normalizedEndpointCode
+    ) {
+        WorkflowGraph.WorkflowNode matched = null;
+        Set<String> seen = new HashSet<>();
+        for (WorkflowGraph.WorkflowNode node : nodes) {
+            // 审批节点和来源 Agent 均通过节点 ID 引用，重复 ID 无法唯一定位。
+            if (node == null || isBlank(node.id()) || !seen.add(node.id())) {
+                return null;
+            }
+            if (boundNodeId != null && !boundNodeId.equals(node.id())) {
+                continue;
+            }
+            if (isApprovalNodeType(node.type())
+                    && matchesControlledDeclaration(node, normalizedActionCode, normalizedEndpointCode)) {
+                if (matched != null) {
+                    return null;
+                }
+                matched = node;
+            }
+        }
+        return matched;
+    }
+
+    /**
+     * 判断节点配置是否同时声明了目标受控动作编码与写端点编码。
+     *
+     * @param node                   流程图节点定义
+     * @param normalizedActionCode   规范化后的受控动作编码
+     * @param normalizedEndpointCode 规范化后的目标写端点编码
+     * @return 动作与端点同时匹配返回 {@code true}
+     */
+    private boolean matchesControlledDeclaration(
+            WorkflowGraph.WorkflowNode node,
+            String normalizedActionCode,
+            String normalizedEndpointCode
+    ) {
+        Map<String, Object> cfg = node.safeConfig();
+        String cfgActionCode = asTrimmedString(cfg.get("controlledActionCode"));
+        String cfgEndpointCode = asTrimmedString(cfg.get("controlledEndpointCode"));
+        return normalizedActionCode.equals(cfgActionCode) && normalizedEndpointCode.equals(cfgEndpointCode);
+    }
+
+    /**
+     * 判断节点类型是否为审批节点（{@link WorkflowNodeType#APPROVAL}）。
+     *
+     * @param nodeType 节点类型字符串
+     * @return 为审批节点类型返回 {@code true}
+     */
+    private boolean isApprovalNodeType(String nodeType) {
+        return nodeType != null && WorkflowNodeType.APPROVAL.name().equalsIgnoreCase(nodeType);
+    }
+
+    /**
+     * 判断字符串是否为 {@code null} 或全空白。
+     *
+     * @param value 待判断字符串
+     * @return 为 {@code null} 或空白返回 {@code true}
+     */
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /**
@@ -386,7 +606,8 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         Map<String, Object> cfg = node.safeConfig();
         UUID id = parseUuid(cfg.get("agentAppId"));
         String code = asTrimmedString(cfg.get("agentAppCode"));
-        return new ResolvedAgentRef(id, code.isEmpty() ? null : code, false);
+        // 已定位 AI 节点却没有可核验的身份，不能按纯人工流程处理。
+        return new ResolvedAgentRef(id, code.isEmpty() ? null : code, id == null && code.isEmpty());
     }
 
     @Override

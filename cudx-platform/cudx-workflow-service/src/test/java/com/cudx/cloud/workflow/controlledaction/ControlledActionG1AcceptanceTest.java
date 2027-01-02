@@ -342,19 +342,33 @@ class ControlledActionG1AcceptanceTest {
                 mock(com.cudx.cloud.workflow.mapper.WfInstanceMapper.class);
         com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper verMapper =
                 mock(com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper.class);
+        com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper nodeExecMapper =
+                mock(com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper.class);
         com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient bundleClient =
                 mock(com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient.class);
 
         UUID instId = UUID.randomUUID();
         UUID defId = UUID.randomUUID();
         UUID agentId = UUID.randomUUID();
+        UUID approvalNodeExecId = UUID.randomUUID();
         com.cudx.cloud.workflow.entity.WfInstanceEntity inst = new com.cudx.cloud.workflow.entity.WfInstanceEntity();
         inst.setId(instId);
         inst.setTenantId("tenant-pilot");
+        inst.setOrgId(targetOrgId);
+        inst.setStarterId(uidExec.toString());
         inst.setDefinitionId(defId);
         inst.setVersion(1);
         inst.setFrozenDependencies("{\"agentAppId\":\"" + agentId + "\"}");
         when(instMapper.selectById(instId)).thenReturn(inst);
+
+        com.cudx.cloud.workflow.entity.WfNodeExecutionEntity approvalNodeExec =
+                new com.cudx.cloud.workflow.entity.WfNodeExecutionEntity();
+        approvalNodeExec.setId(approvalNodeExecId);
+        approvalNodeExec.setTenantId("tenant-pilot");
+        approvalNodeExec.setInstanceId(instId);
+        approvalNodeExec.setNodeId("appr1");
+        approvalNodeExec.setNodeType(com.cudx.cloud.api.workflow.enums.WorkflowNodeType.APPROVAL.name());
+        when(nodeExecMapper.selectById(approvalNodeExecId)).thenReturn(approvalNodeExec);
 
         com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity ver = new com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity();
         ver.setDefinitionId(defId);
@@ -364,7 +378,7 @@ class ControlledActionG1AcceptanceTest {
         when(verMapper.selectOne(any())).thenReturn(ver);
 
         SystemAuthPreExecutionVerifier fullVerifier = new SystemAuthPreExecutionVerifier(
-                authClient, instMapper, verMapper, bundleClient, objectMapper);
+                authClient, instMapper, verMapper, nodeExecMapper, bundleClient, objectMapper);
 
         // Agent 授权生效 -> 通过
         when(bundleClient.isAgentActionAuthorized("tenant-pilot", agentId, null, "erp.order.modify", "erp.order.modify"))
@@ -397,10 +411,13 @@ class ControlledActionG1AcceptanceTest {
                 + "],\"edges\":[]}");
         assertEquals(false, fullVerifier.isAgentAuthorizedForAction("tenant-pilot", instId, "erp.order.modify", "erp.order.modify"));
 
-        // 6. P0-3：多 Agent 并行分支中，动作创建时已固化来源 agent-a；即便 agent-b 随后执行且拥有权限，复核仍严格按固化的 agent-a 校验！
+        // 6. P0-3：多 Agent 并行分支中，动作创建时已固化来源 agent-a 并绑定审批节点执行记录；即便 agent-b 随后执行且拥有权限，复核仍严格按固化的 agent-a 校验！
         WfControlledActionEntity boundByAgentA = new WfControlledActionEntity();
         boundByAgentA.setTenantId("tenant-pilot");
+        boundByAgentA.setOrgId(targetOrgId);
+        boundByAgentA.setStarterId(uidExec.toString());
         boundByAgentA.setInstanceId(instId);
+        boundByAgentA.setNodeExecutionId(approvalNodeExecId);
         boundByAgentA.setActionCode("erp.order.modify");
         boundByAgentA.setEndpointCode("erp.order.modify");
         boundByAgentA.setSourceAgentAppCode("agent-a");
@@ -416,6 +433,7 @@ class ControlledActionG1AcceptanceTest {
         when(bundleClient.isAgentActionAuthorized("tenant-pilot", null, "agent-a", "erp.order.modify", "erp.order.modify"))
                 .thenReturn(R.ok(true));
         assertTrue(fullVerifier.isAgentAuthorizedForAction(boundByAgentA));
+        verify(nodeExecMapper, org.mockito.Mockito.times(2)).selectById(approvalNodeExecId);
     }
 
     @Test
