@@ -68,7 +68,7 @@ final class KnowledgeBaseAccessSupport {
     }
 
     /** 已授权检索过滤范围对象。 */
-    record AuthorizedSearchScope(List<UUID> kbIds, List<UUID> docIds, UUID sessionId) {
+    record AuthorizedSearchScope(List<UUID> kbIds, List<UUID> docIds, UUID sessionId, Map<UUID, UUID> docKbIds) {
 
         /**
          * 判断当前已授权检索范围是否为空（知识库、文档与会话均无有效过滤目标）。
@@ -289,18 +289,25 @@ final class KnowledgeBaseAccessSupport {
         }
 
         List<UUID> effectiveDocIds = List.of();
+        Map<UUID, UUID> docKbIds = new HashMap<>();
         if (hasReqDoc) {
             List<DocumentFileEntity> docs = docMapper.selectList(new LambdaQueryWrapper<DocumentFileEntity>()
                     .eq(DocumentFileEntity::getTenantId, ctx.tenantId())
                     .in(DocumentFileEntity::getId, reqDocIds));
+            // 仅保留已授权文档的归属，供向量分组使用，不扩大知识库查询范围。
+            for (DocumentFileEntity doc : docs) {
+                if (doc.getKbId() != null && authorizedKbSet.contains(doc.getKbId())) {
+                    docKbIds.put(doc.getId(), doc.getKbId());
+                }
+            }
             effectiveDocIds = docs.stream()
-                    .filter(doc -> (doc.getKbId() != null && authorizedKbSet.contains(doc.getKbId()))
+                    .filter(doc -> docKbIds.containsKey(doc.getId())
                             || (doc.getKbId() == null && (ctx.admin() || Objects.equals(ctx.userId(), doc.getUserId()))))
                     .map(DocumentFileEntity::getId)
                     .distinct()
                     .toList();
         }
-        return new AuthorizedSearchScope(effectiveKbIds, effectiveDocIds, req.sessionId());
+        return new AuthorizedSearchScope(effectiveKbIds, effectiveDocIds, req.sessionId(), Map.copyOf(docKbIds));
     }
 
     /**

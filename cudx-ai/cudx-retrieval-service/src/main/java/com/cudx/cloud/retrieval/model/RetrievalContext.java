@@ -15,6 +15,7 @@ import java.util.UUID;
  * @param effectiveKbIds    已授权的知识库 ID 列表
  * @param effectiveDocIds   已授权的文档 ID 列表
  * @param sessionId         会话临时附件所属会话 ID（可为空）
+ * @param docKbIds          已授权文档与所属知识库的映射，临时附件无归属
  * @param authorizedKbMap   已授权知识库实体映射（用于解析异构 Embedding/Rerank 模型与配置）
  * @param retrievalConfig   本次生效的检索参数配置（合并知识库默认配置与单次请求覆盖值）
  * @param topK              最终返回条数上限
@@ -29,6 +30,7 @@ public record RetrievalContext(
         List<UUID> effectiveKbIds,
         List<UUID> effectiveDocIds,
         UUID sessionId,
+        Map<UUID, UUID> docKbIds,
         Map<UUID, KnowledgeBaseEntity> authorizedKbMap,
         KbRetrievalConfig retrievalConfig,
         int topK,

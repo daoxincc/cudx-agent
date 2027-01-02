@@ -72,7 +72,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -615,12 +615,23 @@ class KnowledgeBaseServiceImplTest {
         assertEquals(0.8765, citations.getFirst().score(), 1e-4);
         assertTrue(citations.getFirst().snippet().endsWith("..."));
 
+        // 仅选择文档时应加载其模型配置，但不应把所属知识库作为召回范围。
+        service.hybridSearchDetailed(new KnowledgeBaseService.HybridSearchQuery(
+                "架构", List.of(), List.of(docId), null, 5, false, null, null, null, null, null));
+        var contexts = ArgumentCaptor.forClass(RetrievalContext.class);
+        verify(retrievalPipeline, times(2)).execute(contexts.capture());
+        var selected = contexts.getValue();
+        assertTrue(selected.effectiveKbIds().isEmpty());
+        assertEquals(List.of(docId), selected.effectiveDocIds());
+        assertEquals(Map.of(docId, kbId), selected.docKbIds());
+        assertEquals(kb, selected.authorizedKbMap().get(kbId));
+
         // 无权限 scope 直接返回空
         when(kbMapper.selectKnowledgeBasesWithStats(TENANT)).thenReturn(List.of());
         Map<String, Object> unauthorizedRes = service.hybridSearchDetailed(
                 new KnowledgeBaseService.HybridSearchQuery("架构", List.of(UUID.randomUUID()), null, null, 5, false, null, null, null, null, null));
         assertTrue(((List<?>) unauthorizedRes.get("items")).isEmpty());
-        verify(retrievalPipeline, atLeastOnce()).execute(any());
+        verify(retrievalPipeline, times(2)).execute(any());
     }
 
     @Test

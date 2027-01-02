@@ -107,7 +107,7 @@ class RetrieverAndPipelineTest {
             eDefault.setEmbeddingModelId(null);
 
             RetrievalContext emptyCtx = new RetrievalContext(
-                    sampleUser(), "query", List.of(), List.of(), null,
+                    sampleUser(), "query", List.of(), List.of(), null, Map.of(),
                     Map.of(), KbRetrievalConfig.defaults(), 5, 10, false, null, null
             );
             assertTrue(retriever.retrieve(emptyCtx).chunks().isEmpty());
@@ -128,7 +128,7 @@ class RetrieverAndPipelineTest {
                     .thenReturn(List.of(sharedRowHigh, extraRow));
 
             RetrievalContext ctx = new RetrievalContext(
-                    sampleUser(), "query", List.of(kb1, kb2, kbDefault), List.of(docId), null,
+                    sampleUser(), "query", List.of(kb1, kb2, kbDefault), List.of(docId), null, Map.of(),
                     Map.of(kb1, e1, kb2, e2, kbDefault, eDefault),
                     KbRetrievalConfig.defaults(), 2, 2, false, null, null
             );
@@ -140,10 +140,20 @@ class RetrieverAndPipelineTest {
             assertEquals(0.91, res.chunks().getFirst().getVectorScore(), 1e-6);
             assertEquals(3, res.metrics().get("modelGroups"));
 
+            // 单独请求知识库文档时，沿用所属模型且不得扩大为整库召回。
+            var selected = new RetrievalContext(sampleUser(), "query", List.of(), List.of(docId),
+                    null, Map.of(docId, kb1), Map.of(kb1, e1), KbRetrievalConfig.defaults(),
+                    5, 10, false, null, null);
+            retriever.retrieve(selected);
+            verify(embeddingClient, times(2)).embedQueryWithDimension("query", modelA, "tenant-1");
+            verify(chunkMapper).searchByVector(org.mockito.ArgumentMatchers.argThat(param ->
+                    param.kbIds().isEmpty() && param.docIds().equals(List.of(docId))
+                            && param.embeddingDim() == 768));
+
             // 异常分组安全跳过
             when(chunkMapper.searchByVector(any())).thenThrow(new RuntimeException("pg error"));
             RetrievalContext docOnlyCtx = new RetrievalContext(
-                    sampleUser(), "query", List.of(), List.of(docId), UUID.randomUUID(),
+                    sampleUser(), "query", List.of(), List.of(docId), UUID.randomUUID(), Map.of(),
                     Map.of(), KbRetrievalConfig.defaults(), 5, 10, false, null, null
             );
             assertTrue(retriever.retrieve(docOnlyCtx).chunks().isEmpty());
@@ -175,7 +185,7 @@ class RetrieverAndPipelineTest {
         when(chunkMapper.searchByKeyword(any())).thenReturn(List.of(row));
 
         RetrievalContext ctx = new RetrievalContext(
-                sampleUser(), "PostgreSQL 混合检索", List.of(UUID.randomUUID()), List.of(), null,
+                sampleUser(), "PostgreSQL 混合检索", List.of(UUID.randomUUID()), List.of(), null, Map.of(),
                 Map.of(), KbRetrievalConfig.defaults(), 5, 10, false, null, null
         );
         Retriever.RetrievalChannelResult ok = retriever.retrieve(ctx);
@@ -224,7 +234,7 @@ class RetrieverAndPipelineTest {
 
         // window=0 不扩展
         RetrievalContext noWinCtx = new RetrievalContext(
-                sampleUser(), "q", List.of(), List.of(), null, Map.of(),
+                sampleUser(), "q", List.of(), List.of(), null, Map.of(), Map.of(),
                 new KbRetrievalConfig(0.65, 0.35, 0.0, 0, false), 5, 10, false, null, null
         );
         assertTrue(processor.process(List.of(), noWinCtx).isEmpty());
@@ -238,7 +248,7 @@ class RetrieverAndPipelineTest {
                 Map.of("content", "next")
         ));
         RetrievalContext winCtx = new RetrievalContext(
-                sampleUser(), "q", List.of(), List.of(), null, Map.of(),
+                sampleUser(), "q", List.of(), List.of(), null, Map.of(), Map.of(),
                 new KbRetrievalConfig(0.65, 0.35, 0.0, 1, false), 5, 10, false, null, null
         );
         List<ScoredChunk> out = processor.process(List.of(std, child, badDoc), winCtx);
@@ -396,7 +406,7 @@ class RetrieverAndPipelineTest {
         try {
             // 纯向量模式（keywordWeight=0）：必须跳过词法召回器
             RetrievalContext vecOnlyCtx = new RetrievalContext(
-                    sampleUser(), "测试纯向量", List.of(), List.of(), null, Map.of(),
+                    sampleUser(), "测试纯向量", List.of(), List.of(), null, Map.of(), Map.of(),
                     new KbRetrievalConfig(1.0, 0.0, 0.0, 0, false), 5, 25, false, null, null
             );
             RetrievalPipeline.RetrievalResult vecRes = pipeline.execute(vecOnlyCtx);
@@ -406,7 +416,7 @@ class RetrieverAndPipelineTest {
 
             // 纯词法模式（vectorWeight=0）：必须跳过向量召回器
             RetrievalContext kwOnlyCtx = new RetrievalContext(
-                    sampleUser(), "测试纯词法", List.of(), List.of(), null, Map.of(),
+                    sampleUser(), "测试纯词法", List.of(), List.of(), null, Map.of(), Map.of(),
                     new KbRetrievalConfig(0.0, 1.0, 0.0, 0, false), 5, 25, false, null, null
             );
             RetrievalPipeline.RetrievalResult kwRes = pipeline.execute(kwOnlyCtx);

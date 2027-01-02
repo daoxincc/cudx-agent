@@ -61,7 +61,7 @@ class FusionAndPostProcessorTest {
         lowChunk.setFinalScore(0.25);
 
         RetrievalContext ctx = new RetrievalContext(
-                null, "test", List.of(), List.of(), null, Map.of(),
+                null, "test", List.of(), List.of(), null, Map.of(), Map.of(),
                 new KbRetrievalConfig(0.65, 0.35, 0.50, 0, false),
                 5, 15, false, null, null
         );
@@ -125,7 +125,7 @@ class FusionAndPostProcessorTest {
         assertThat(fused.getFirst().getFinalScore()).isLessThan(0.45);
 
         RetrievalContext ctx = new RetrievalContext(
-                null, "无关域外问题", List.of(), List.of(), null, Map.of(),
+                null, "无关域外问题", List.of(), List.of(), null, Map.of(), Map.of(),
                 new KbRetrievalConfig(0.75, 0.25, 0.50, 0, false),
                 5, 15, false, null, null
         );
@@ -144,14 +144,14 @@ class FusionAndPostProcessorTest {
 
         KbRetrievalConfig stdCfg = new KbRetrievalConfig(0.75, 0.25, 0.10, 0, true);
         RetrievalContext shortQueryCtx = new RetrievalContext(
-                null, "无线耳机", List.of(), List.of(), null, Map.of(),
+                null, "无线耳机", List.of(), List.of(), null, Map.of(), Map.of(),
                 stdCfg, 5, 15, true, null, null
         );
         List<ScoredChunk> shortRes = thresholdFilter.process(List.of(shortPositive, oodNoise), shortQueryCtx);
         assertThat(shortRes).extracting(ScoredChunk::getChunkId).containsExactly("short-pos");
 
         RetrievalContext longQueryCtx = new RetrievalContext(
-                null, "无线降噪蓝牙耳机续航能力评测对比", List.of(), List.of(), null, Map.of(),
+                null, "无线降噪蓝牙耳机续航能力评测对比", List.of(), List.of(), null, Map.of(), Map.of(),
                 stdCfg, 5, 15, true, null, null
         );
         List<ScoredChunk> longRes = thresholdFilter.process(List.of(shortPositive, oodNoise), longQueryCtx);
@@ -159,7 +159,7 @@ class FusionAndPostProcessorTest {
 
         KbRetrievalConfig strictCfg = new KbRetrievalConfig(0.75, 0.25, 0.50, 0, true);
         RetrievalContext strictShortCtx = new RetrievalContext(
-                null, "无线耳机", List.of(), List.of(), null, Map.of(),
+                null, "无线耳机", List.of(), List.of(), null, Map.of(), Map.of(),
                 strictCfg, 5, 15, true, null, null
         );
         assertThat(thresholdFilter.process(List.of(shortPositive), strictShortCtx)).isEmpty();

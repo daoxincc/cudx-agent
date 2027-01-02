@@ -74,7 +74,7 @@ class LightweightQueryRouterTest {
 
     private RetrievalContext buildContext(String query, KbRetrievalConfig cfg) {
         return new RetrievalContext(
-                null, query, List.of(), List.of(), null, Map.of(), cfg,
+                null, query, List.of(), List.of(), null, Map.of(), Map.of(), cfg,
                 10, 30, true, null, null
         );
     }

@@ -501,6 +501,7 @@ final class RagEvalRunExecutionSupport {
                 List.of(ctx.kb().getId()),
                 List.of(),
                 null,
+                Map.of(),
                 kbMap,
                 ctx.retrievalConfig(),
                 ctx.topK(),

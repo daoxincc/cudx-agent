@@ -238,7 +238,7 @@ class RagRetrievalRegressionTest {
         try {
             RetrievalContext ctx = new RetrievalContext(
                     tenantUser, "知识库检索上下文测试", List.of(UUID.randomUUID()), List.of(),
-                    null, Map.of(), new KbRetrievalConfig(0.75, 0.25, 0.10, 0, false),
+                    null, Map.of(), Map.of(), new KbRetrievalConfig(0.75, 0.25, 0.10, 0, false),
                     5, 15, false, null, null
             );
 
@@ -286,7 +286,7 @@ class RagRetrievalRegressionTest {
                 null, null, DataScopeType.SELF, Set.of()
         );
         return new RetrievalContext(
-                user, query, List.of(UUID.randomUUID()), List.of(), null, Map.of(),
+                user, query, List.of(UUID.randomUUID()), List.of(), null, Map.of(), Map.of(),
                 cfg, topK, 15, enableRerank, null, null
         );
     }

@@ -100,7 +100,7 @@ class DocumentDiversityPostProcessorTest {
     private RetrievalContext dummyContext(int topK, KbRetrievalConfig cfg) {
         UserContext user = new UserContext("default", "u1", "tester", Set.of("ADMIN"), Set.of(), true);
         return new RetrievalContext(
-                user, "测试查询", List.of(), List.of(), null, Map.of(),
+                user, "测试查询", List.of(), List.of(), null, Map.of(), Map.of(),
                 cfg, topK, topK * 3, true, null, null
         );
     }

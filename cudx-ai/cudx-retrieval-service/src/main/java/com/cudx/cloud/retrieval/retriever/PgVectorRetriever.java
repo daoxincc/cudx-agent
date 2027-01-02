@@ -35,7 +35,6 @@ import java.util.concurrent.Executors;
 @Component
 public class PgVectorRetriever implements Retriever {
 
-    private static final String DEFAULT_MODEL_KEY = "DEFAULT";
 
     private final EmbeddingClient embeddingClient;
     private final DocumentChunkMapper chunkMapper;
@@ -71,8 +70,8 @@ public class PgVectorRetriever implements Retriever {
         long startAll = System.currentTimeMillis();
         UserContext user = ctx.userContext();
 
-        // 按向量模型 ID 对知识库分组；若无知识库过滤（仅按文档或会话附件检索）则归入默认模型组
-        Map<String, ModelGroup> groups = buildModelGroups(ctx);
+        // 按知识库和指定文档的绑定模型分组，会话附件使用默认模型。
+        Map<UUID, ModelGroup> groups = buildModelGroups(ctx);
         if (groups.isEmpty()) {
             return new RetrievalChannelResult(channelCode(), List.of(), 0L, Map.of("embedMs", 0L, "vectorMs", 0L));
         }
@@ -138,42 +137,42 @@ public class PgVectorRetriever implements Retriever {
      * @param ctx 在线检索上下文
      * @return 按向量模型键划分的模型分组映射
      */
-    private Map<String, ModelGroup> buildModelGroups(RetrievalContext ctx) {
-        Map<String, List<UUID>> modelToKbs = new LinkedHashMap<>();
-        Map<String, UUID> keyToModelId = new LinkedHashMap<>();
-        if (ctx.effectiveKbIds() != null && !ctx.effectiveKbIds().isEmpty()) {
+    private Map<UUID, ModelGroup> buildModelGroups(RetrievalContext ctx) {
+        // 空模型键仅代表默认模型，指定文档只加入文档过滤列表。
+        Map<UUID, ModelGroup> groups = new LinkedHashMap<>();
+        if (ctx.effectiveKbIds() != null) {
             for (UUID kbId : ctx.effectiveKbIds()) {
-                KnowledgeBaseEntity kb = ctx.authorizedKbMap() != null ? ctx.authorizedKbMap().get(kbId) : null;
-                UUID modelId = kb != null ? kb.getEmbeddingModelId() : null;
-                String key = modelId != null ? modelId.toString() : DEFAULT_MODEL_KEY;
-                modelToKbs.computeIfAbsent(key, k -> new ArrayList<>()).add(kbId);
-                keyToModelId.putIfAbsent(key, modelId);
+                KnowledgeBaseEntity kb = ctx.authorizedKbMap().get(kbId);
+                if (kb != null) {
+                    groups.computeIfAbsent(kb.getEmbeddingModelId(), this::newGroup).kbIds().add(kbId);
+                }
             }
         }
-
-        Map<String, ModelGroup> groups = new LinkedHashMap<>();
-        boolean attachedDocOrSession = false;
-        for (Map.Entry<String, List<UUID>> entry : modelToKbs.entrySet()) {
-            String key = entry.getKey();
-            boolean attachExtras = !attachedDocOrSession && DEFAULT_MODEL_KEY.equals(key);
-            if (attachExtras) {
-                attachedDocOrSession = true;
+        if (ctx.effectiveDocIds() != null) {
+            for (UUID docId : ctx.effectiveDocIds()) {
+                UUID kbId = ctx.docKbIds().get(docId);
+                KnowledgeBaseEntity kb = kbId == null ? null : ctx.authorizedKbMap().get(kbId);
+                if (kbId == null || kb != null) {
+                    UUID modelId = kb == null ? null : kb.getEmbeddingModelId();
+                    groups.computeIfAbsent(modelId, this::newGroup).docIds().add(docId);
+                }
             }
-            groups.put(key, new ModelGroup(
-                    keyToModelId.get(key),
-                    entry.getValue(),
-                    attachExtras ? ctx.effectiveDocIds() : List.of(),
-                    attachExtras ? ctx.sessionId() : null
-            ));
         }
-        boolean hasDocOrSession = (ctx.effectiveDocIds() != null && !ctx.effectiveDocIds().isEmpty())
-                || ctx.sessionId() != null;
-        if (!attachedDocOrSession && hasDocOrSession) {
-            groups.put("DOC_OR_SESSION_DEFAULT", new ModelGroup(
-                    null, List.of(), ctx.effectiveDocIds(), ctx.sessionId()
-            ));
+        if (ctx.sessionId() != null) {
+            ModelGroup group = groups.computeIfAbsent(null, this::newGroup);
+            groups.put(null, new ModelGroup(null, group.kbIds(), group.docIds(), ctx.sessionId()));
         }
         return groups;
+    }
+
+    /**
+     * 创建独立的模型检索范围。
+     *
+     * @param modelId 绑定模型标识，默认模型为空
+     * @return 待填充的分组
+     */
+    private ModelGroup newGroup(UUID modelId) {
+        return new ModelGroup(modelId, new ArrayList<>(), new ArrayList<>(), null);
     }
 
     /**

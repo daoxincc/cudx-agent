@@ -477,7 +477,7 @@ public class RetrievalPipeline {
     private RetrievalContext withSubQuery(RetrievalContext origin, String subQuery, KbRetrievalConfig effectiveCfg) {
         return new RetrievalContext(
                 origin.userContext(), subQuery, origin.effectiveKbIds(), origin.effectiveDocIds(),
-                origin.sessionId(), origin.authorizedKbMap(), effectiveCfg, origin.topK(),
+                origin.sessionId(), origin.docKbIds(), origin.authorizedKbMap(), effectiveCfg, origin.topK(),
                 origin.candidateLimit(), origin.enableRerank(), origin.rerankUrlOverride(), origin.rerankModelId()
         );
     }

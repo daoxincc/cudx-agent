@@ -49,6 +49,7 @@ import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -531,7 +532,10 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
 
         // 加载已授权知识库实体以支持异构向量分组、动态精排模型路由及默认检索参数读取
-        Map<UUID, KnowledgeBaseEntity> authorizedKbMap = accessSupport.loadAuthorizedKbMap(scope.kbIds(), ctx.tenantId());
+        var configKbIds = new LinkedHashSet<>(scope.kbIds());
+        configKbIds.addAll(scope.docKbIds().values());
+        Map<UUID, KnowledgeBaseEntity> authorizedKbMap = accessSupport.loadAuthorizedKbMap(
+                List.copyOf(configKbIds), ctx.tenantId());
         KnowledgeBaseEntity primaryKb = scope.kbIds().size() == 1 ? authorizedKbMap.get(scope.kbIds().getFirst()) : null;
         KbRetrievalConfig baseCfg = primaryKb != null
                 ? accessSupport.parseRetrievalConfig(primaryKb.getRetrievalConfig())
@@ -557,7 +561,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         UUID rerankModelId = accessSupport.resolveRerankModelId(scope.kbIds(), authorizedKbMap);
 
         RetrievalContext retrievalCtx = new RetrievalContext(
-                ctx, query, scope.kbIds(), scope.docIds(), scope.sessionId(),
+                ctx, query, scope.kbIds(), scope.docIds(), scope.sessionId(), scope.docKbIds(),
                 authorizedKbMap, effectiveCfg, limit, candidateLimit,
                 enableRerank, req.rerankUrl(), rerankModelId
         );

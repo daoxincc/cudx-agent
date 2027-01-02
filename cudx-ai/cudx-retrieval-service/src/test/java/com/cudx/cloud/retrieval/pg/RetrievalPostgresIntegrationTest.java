@@ -332,7 +332,7 @@ class RetrievalPostgresIntegrationTest {
                 .thenReturn(new EmbeddingClient.QueryEmbeddingResult("[1,0,0]", 3));
         var user = new UserContext("u-owner", "owner", TENANT_A, Set.of(), Set.of(), false,
                 null, null, DataScopeType.SELF, Set.of());
-        var ctx = new RetrievalContext(user, "query", List.of(kbId), List.of(), null,
+        var ctx = new RetrievalContext(user, "query", List.of(kbId), List.of(), null, Map.of(),
                 Map.of(kbId, knowledgeBaseMapper.selectById(kbId)), KbRetrievalConfig.defaults(),
                 5, 10, false, null, null);
         var retriever = new PgVectorRetriever(client, chunkMapper);
