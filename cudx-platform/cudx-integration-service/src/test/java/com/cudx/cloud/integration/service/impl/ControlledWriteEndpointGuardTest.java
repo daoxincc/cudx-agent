@@ -36,6 +36,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -182,7 +183,7 @@ class ControlledWriteEndpointGuardTest {
         Map<String, Object> signedParams = Map.of("orderId", "SO-1001", "amount", 500, "expectedVersion", "v1");
         String actionId = UUID.randomUUID().toString();
         long validExp = Instant.now().getEpochSecond() + 60;
-        Map<String, String> validHeaders = signHeaders(TENANT_ID, actionId, ENDPOINT_CODE, signedParams, validExp);
+        Map<String, String> validHeaders = signHeaders(actionId, ENDPOINT_CODE, signedParams, validExp);
 
         // 1. 篡改参数（amount 500 -> 99999）
         IntegrationInvokeRequest tamperedReq = new IntegrationInvokeRequest(
@@ -191,14 +192,14 @@ class ControlledWriteEndpointGuardTest {
         assertEquals(403, assertThrows(BusinessException.class, () -> service.invoke(tamperedReq, "wf")).getCode());
 
         // 2. 跨端点复用（凭据签给 erp.order.other，却调 erp.order.modify）
-        Map<String, String> otherEndpointHeaders = signHeaders(TENANT_ID, actionId, "erp.order.other", signedParams, validExp);
+        Map<String, String> otherEndpointHeaders = signHeaders(actionId, "erp.order.other", signedParams, validExp);
         IntegrationInvokeRequest wrongEndpointReq = new IntegrationInvokeRequest(
                 TENANT_ID, ENDPOINT_CODE, IntegrationCallerModule.CONTROLLED_ACTION.name(), actionId,
                 signedParams, otherEndpointHeaders);
         assertEquals(403, assertThrows(BusinessException.class, () -> service.invoke(wrongEndpointReq, "wf")).getCode());
 
         // 3. 过期凭据
-        Map<String, String> expiredHeaders = signHeaders(TENANT_ID, actionId, ENDPOINT_CODE, signedParams,
+        Map<String, String> expiredHeaders = signHeaders(actionId, ENDPOINT_CODE, signedParams,
                 Instant.now().getEpochSecond() - 10);
         IntegrationInvokeRequest expiredReq = new IntegrationInvokeRequest(
                 TENANT_ID, ENDPOINT_CODE, IntegrationCallerModule.CONTROLLED_ACTION.name(), actionId,
@@ -206,6 +207,87 @@ class ControlledWriteEndpointGuardTest {
         assertEquals(403, assertThrows(BusinessException.class, () -> service.invoke(expiredReq, "wf")).getCode());
 
         verify(restAdapter, never()).execute(any());
+    }
+
+    /** 审批后关闭受控标记，携带有效签名或仅声明受控来源的请求均不得降级。 */
+    @Test
+    void controlledRequestsCannotFallBackToOrdinaryEndpoint() throws Exception {
+        String actionId = UUID.randomUUID().toString();
+        Map<String, String> signed = signHeaders(actionId, ENDPOINT_CODE, Map.of(),
+                Instant.now().getEpochSecond() + 60);
+        writeEndpoint.setControlledWriteAction(false);
+        assertBlockedBeforeAuth(new IntegrationInvokeRequest(TENANT_ID, ENDPOINT_CODE,
+                IntegrationCallerModule.CONTROLLED_ACTION.name(), actionId, Map.of(), signed));
+        writeEndpoint.setControlledWriteAction(null);
+        assertBlockedBeforeAuth(new IntegrationInvokeRequest(TENANT_ID, ENDPOINT_CODE,
+                " " + IntegrationCallerModule.CONTROLLED_ACTION.name().toLowerCase(Locale.ROOT) + " ",
+                actionId, Map.of(), Map.of()));
+    }
+
+    /** 普通来源即使只带一个保留头，也不得将其透传至外部。 */
+    @Test
+    void ordinaryEndpointRejectsReservedHeaders() {
+        writeEndpoint.setControlledWriteAction(false);
+        for (String key : List.of(ControlledActionTokenSigner.HEADER_ACTION_ID,
+                ControlledActionTokenSigner.HEADER_ACTION_TOKEN, ControlledActionTokenSigner.HEADER_PARAMS_HASH,
+                ControlledActionTokenSigner.HEADER_EXPIRES_AT)) {
+            for (String name : List.of(key, " " + key.toLowerCase(Locale.ROOT) + " ")) {
+                assertBlockedBeforeAuth(new IntegrationInvokeRequest(TENANT_ID, ENDPOINT_CODE,
+                        IntegrationCallerModule.INTERNAL.name(), "ref", Map.of(), Map.of(name, "reserved")));
+            }
+        }
+    }
+
+    /** 多个同名签名头或带空白的保留头不能依赖遍历顺序选择。 */
+    @Test
+    void controlledEndpointRejectsAmbiguousHeaders() throws Exception {
+        String actionId = UUID.randomUUID().toString();
+        Map<String, String> signed = signHeaders(actionId, ENDPOINT_CODE, Map.of(),
+                Instant.now().getEpochSecond() + 60);
+        for (String alias : List.of(ControlledActionTokenSigner.HEADER_ACTION_TOKEN.toLowerCase(Locale.ROOT),
+                " " + ControlledActionTokenSigner.HEADER_ACTION_ID)) {
+            Map<String, String> headers = new LinkedHashMap<>(signed);
+            headers.put(alias, "ambiguous");
+            assertBlockedBeforeAuth(new IntegrationInvokeRequest(TENANT_ID, ENDPOINT_CODE,
+                    IntegrationCallerModule.CONTROLLED_ACTION.name(), actionId, Map.of(), headers));
+        }
+    }
+
+    /**
+     * 确认鉴权解析、外部业务请求前均已拦截。
+     *
+     * @param request 待验证的集成请求
+     */
+    private void assertBlockedBeforeAuth(IntegrationInvokeRequest request) {
+        BusinessException denied = assertThrows(BusinessException.class, () -> service.invoke(request, "workflow"));
+        assertEquals(403, denied.getCode());
+        verify(authResolver, never()).resolve(any());
+        verify(restAdapter, never()).execute(any());
+    }
+
+    /** 有效签名不能关联到其他动作的调用日志。 */
+    @Test
+    void controlledRequestMustReferenceSignedAction() throws Exception {
+        String actionId = UUID.randomUUID().toString();
+        Map<String, String> signed = signHeaders(actionId, ENDPOINT_CODE, Map.of(),
+                Instant.now().getEpochSecond() + 60);
+        assertBlockedBeforeAuth(new IntegrationInvokeRequest(TENANT_ID, ENDPOINT_CODE,
+                IntegrationCallerModule.CONTROLLED_ACTION.name(), UUID.randomUUID().toString(), Map.of(), signed));
+    }
+
+    /** 普通端点仍允许合法业务头。 */
+    @Test
+    void ordinaryEndpointStillAllowsBusinessHeaders() {
+        writeEndpoint.setControlledWriteAction(false);
+        Map<String, String> headers = Map.of("X-Biz-Trace", "trace");
+        when(restAdapter.execute(any())).thenReturn(new ProtocolExecutionResult(
+                true, 200, system.getBaseUrl(), "POST", Map.of(), "{}", "{}", Map.of(), "", 1L));
+        IntegrationInvokeRequest request = new IntegrationInvokeRequest(TENANT_ID, ENDPOINT_CODE,
+                IntegrationCallerModule.INTERNAL.name(), "ref", Map.of(), headers);
+        assertTrue(service.invoke(request, "internal").success());
+        ArgumentCaptor<ProtocolExecutionContext> captured = ArgumentCaptor.forClass(ProtocolExecutionContext.class);
+        verify(restAdapter).execute(captured.capture());
+        assertEquals(headers, captured.getValue().extraHeaders());
     }
 
     @Test
@@ -217,7 +299,10 @@ class ControlledWriteEndpointGuardTest {
         params.put("amount", 500);
         String actionId = UUID.randomUUID().toString();
         long exp = Instant.now().getEpochSecond() + 60;
-        Map<String, String> headers = new LinkedHashMap<>(signHeaders(TENANT_ID, actionId, ENDPOINT_CODE, params, exp));
+        Map<String, String> headers = new LinkedHashMap<>(signHeaders(actionId, ENDPOINT_CODE, params, exp));
+        // HTTP 头名不区分大小写，单个小写签名头仍应合法并在出站前移除。
+        String tokenKey = ControlledActionTokenSigner.HEADER_ACTION_TOKEN;
+        headers.put(tokenKey.toLowerCase(Locale.ROOT), headers.remove(tokenKey));
         headers.put("X-Biz-Trace", "trace-g1-ok");
 
         when(restAdapter.execute(any())).thenReturn(new ProtocolExecutionResult(
@@ -234,20 +319,30 @@ class ControlledWriteEndpointGuardTest {
         ArgumentCaptor<ProtocolExecutionContext> ctxCaptor = ArgumentCaptor.forClass(ProtocolExecutionContext.class);
         verify(restAdapter).execute(ctxCaptor.capture());
         Map<String, String> outboundHeaders = ctxCaptor.getValue().extraHeaders();
-        assertEquals("trace-g1-ok", outboundHeaders.get("X-Biz-Trace"));
+        assertEquals(Map.of("X-Biz-Trace", "trace-g1-ok"), outboundHeaders);
         assertFalse(outboundHeaders.containsKey(ControlledActionTokenSigner.HEADER_ACTION_TOKEN));
         assertFalse(outboundHeaders.containsKey(ControlledActionTokenSigner.HEADER_ACTION_ID));
         assertFalse(outboundHeaders.containsKey(ControlledActionTokenSigner.HEADER_PARAMS_HASH));
         assertFalse(outboundHeaders.containsKey(ControlledActionTokenSigner.HEADER_EXPIRES_AT));
     }
 
+    /**
+     * 使用测试租户生成受控动作请求头。
+     *
+     * @param actionId 动作标识
+     * @param endpointCode 端点编码
+     * @param params 已审批请求参数
+     * @param exp 到期时间戳
+     * @return 测试签名头
+     * @throws Exception 参数序列化失败
+     */
     private Map<String, String> signHeaders(
-            String tenantId, String actionId, String endpointCode, Map<String, Object> params, long exp
+            String actionId, String endpointCode, Map<String, Object> params, long exp
     ) throws Exception {
         String canonicalJson = objectMapper.writeValueAsString(ControlledActionTokenSigner.canonicalizeValue(params));
         String paramsHash = ControlledActionTokenSigner.sha256Hex(canonicalJson);
         String token = ControlledActionTokenSigner.sign(TEST_SECRET,
-                new ControlledActionTokenSigner.TokenPayload(tenantId, actionId, endpointCode, paramsHash, exp));
+                new ControlledActionTokenSigner.TokenPayload(TENANT_ID, actionId, endpointCode, paramsHash, exp));
         return Map.of(
                 ControlledActionTokenSigner.HEADER_ACTION_ID, actionId,
                 ControlledActionTokenSigner.HEADER_ACTION_TOKEN, token,

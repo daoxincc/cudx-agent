@@ -68,6 +68,11 @@ import java.util.UUID;
 @Service
 public class IntegrationServiceImpl implements IntegrationService {
 
+    /** 仅用于校验受控动作，禁止透传到外部系统。 */
+    private static final List<String> CONTROLLED_ACTION_RESERVED_HEADERS = List.of(
+            ControlledActionTokenSigner.HEADER_ACTION_ID, ControlledActionTokenSigner.HEADER_ACTION_TOKEN,
+            ControlledActionTokenSigner.HEADER_PARAMS_HASH, ControlledActionTokenSigner.HEADER_EXPIRES_AT);
+
     private final IntSystemMapper systemMapper;
     private final IntEndpointMapper endpointMapper;
     private final IntInvokeLogMapper logMapper;
@@ -696,7 +701,7 @@ public class IntegrationServiceImpl implements IntegrationService {
     }
 
     /**
-     * 校验受控写端点的执行凭据（覆盖调试、日志重放、内部调用等全部写路径），
+     * 校验受控写端点的执行凭据与普通端点的受控通道/内部保留头隔离（覆盖调试、日志重放、内部调用等全部写路径），
      * 并在校验通过后剔除内部签名请求头，防止泄露给外部系统。
      *
      * @param system   外部系统实体
@@ -710,28 +715,35 @@ public class IntegrationServiceImpl implements IntegrationService {
             IntegrationInvokeRequest request
     ) {
         Map<String, String> rawHeaders = request.extraHeaders() != null ? request.extraHeaders() : Map.of();
-        if (!Boolean.TRUE.equals(endpoint.getControlledWriteAction())) {
-            return rawHeaders;
-        }
-        String callerModule = request.callerModule() != null
-                ? request.callerModule().trim().toUpperCase(Locale.ROOT)
-                : "";
-        if (!IntegrationCallerModule.CONTROLLED_ACTION.name().equals(callerModule)) {
+        boolean controlledCaller = request.callerModule() != null && IntegrationCallerModule.CONTROLLED_ACTION.name()
+                .equalsIgnoreCase(request.callerModule().trim().strip());
+        boolean controlledEndpoint = Boolean.TRUE.equals(endpoint.getControlledWriteAction());
+        // 审批后端点配置可能发生变化，两个方向的通道不匹配均须拒绝。
+        ParsedControlledHeaders parsedHeaders = parseControlledHeaders(rawHeaders);
+        if (controlledCaller != controlledEndpoint || (!controlledEndpoint && !parsedHeaders.reservedHeaders().isEmpty())) {
             // 受控写端点禁止通过调试、重放或普通内部通道直接调用，必须走受控审批动作执行入口
             throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_DIRECT_FORBIDDEN);
+        }
+        if (!controlledEndpoint) {
+            return parsedHeaders.outboundHeaders();
         }
         String secret = securityProperties.resolveControlledActionSecret();
         if (secret.isBlank()) {
             // 受控写端点验签密钥未配置，已默认拒绝执行
             throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_SECRET_MISSING);
         }
-        String actionId = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_ACTION_ID);
-        String token = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_ACTION_TOKEN);
-        String headerParamsHash = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_PARAMS_HASH);
-        String expiresAtRaw = findHeaderIgnoreCase(rawHeaders, ControlledActionTokenSigner.HEADER_EXPIRES_AT);
+        String actionId = parsedHeaders.reservedHeaders().get(ControlledActionTokenSigner.HEADER_ACTION_ID);
+        String token = parsedHeaders.reservedHeaders().get(ControlledActionTokenSigner.HEADER_ACTION_TOKEN);
+        String headerParamsHash = parsedHeaders.reservedHeaders().get(ControlledActionTokenSigner.HEADER_PARAMS_HASH);
+        String expiresAtRaw = parsedHeaders.reservedHeaders().get(ControlledActionTokenSigner.HEADER_EXPIRES_AT);
         if (actionId == null || token == null || headerParamsHash == null || expiresAtRaw == null) {
             // 缺少受控写动作执行凭据头，拒绝执行外部写入
             throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_HEADERS_MISSING);
+        }
+        // 受控调用日志必须与已签名的动作关联，不能接受另一个动作的引用。
+        if (!actionId.equals(request.callerRefId())) {
+            // 受控写动作执行凭据验签失败或已过期，拒绝执行外部写入
+            throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_TOKEN_INVALID);
         }
         long expiresAtEpochSec;
         try {
@@ -758,41 +770,50 @@ public class IntegrationServiceImpl implements IntegrationService {
             // 受控写动作执行凭据验签失败或已过期，拒绝执行外部写入
             throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_TOKEN_INVALID);
         }
-        Map<String, String> sanitized = new LinkedHashMap<>();
-        for (Map.Entry<String, String> entry : rawHeaders.entrySet()) {
-            String key = entry.getKey();
-            if (key == null) {
-                continue;
-            }
-            if (key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_ACTION_ID)
-                    || key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_ACTION_TOKEN)
-                    || key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_PARAMS_HASH)
-                    || key.equalsIgnoreCase(ControlledActionTokenSigner.HEADER_EXPIRES_AT)) {
-                continue;
-            }
-            sanitized.put(key, entry.getValue());
-        }
-        return sanitized;
+        return parsedHeaders.outboundHeaders();
     }
 
     /**
-     * 忽略大小写从请求头 Map 中查找首个非空的目标请求头值。
+     * 受控写请求头解析结果。
      *
-     * @param headers   请求头 Map
-     * @param targetKey 目标请求头名
-     * @return 匹配的非空值，未找到返回 {@code null}
+     * @param reservedHeaders 校验通过的内部签名保留头映射（键为标准头名，值为去除前后空白的非空值或 {@code null}）
+     * @param outboundHeaders 剔除全部内部签名保留头后的出站业务透传头映射
      */
-    private String findHeaderIgnoreCase(Map<String, String> headers, String targetKey) {
-        if (headers == null || headers.isEmpty()) {
-            return null;
-        }
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(targetKey)
-                    && entry.getValue() != null && !entry.getValue().isBlank()) {
-                return entry.getValue().trim();
+    private record ParsedControlledHeaders(
+            Map<String, String> reservedHeaders,
+            Map<String, String> outboundHeaders
+    ) {
+    }
+
+    /**
+     * 统一分离内部签名头和外部业务头，重名或带空白的保留头一律拒绝。
+     *
+     * @param rawHeaders 原始请求头
+     * @return 按用途分离后的请求头
+     */
+    private ParsedControlledHeaders parseControlledHeaders(Map<String, String> rawHeaders) {
+        Map<String, String> reserved = new LinkedHashMap<>();
+        Map<String, String> outbound = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : rawHeaders.entrySet()) {
+            String rawKey = entry.getKey();
+            if (rawKey == null) {
+                continue;
             }
+            String trimmedKey = rawKey.trim().strip();
+            String canonicalKey = CONTROLLED_ACTION_RESERVED_HEADERS.stream()
+                    .filter(trimmedKey::equalsIgnoreCase).findFirst().orElse(null);
+            if (canonicalKey == null) {
+                outbound.put(rawKey, entry.getValue());
+                continue;
+            }
+            if (!rawKey.equals(trimmedKey) || reserved.containsKey(canonicalKey)) {
+                // 受控写动作执行凭据验签失败或已过期，拒绝执行外部写入
+                throw BusinessException.of(IntegrationErrorCode.CONTROLLED_WRITE_TOKEN_INVALID);
+            }
+            String value = entry.getValue();
+            reserved.put(canonicalKey, value == null || value.isBlank() ? null : value.trim());
         }
-        return null;
+        return new ParsedControlledHeaders(reserved, outbound);
     }
 
     /**
