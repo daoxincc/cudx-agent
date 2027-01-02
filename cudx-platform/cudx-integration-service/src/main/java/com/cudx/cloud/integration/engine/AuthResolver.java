@@ -2,11 +2,12 @@ package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
 import com.cudx.cloud.common.exception.BusinessException;
-import com.cudx.cloud.integration.enums.ApiKeyLocation;
-import com.cudx.cloud.integration.enums.IntegrationErrorCode;
+import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.common.security.SafeOutboundHttpClient;
 import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.entity.IntSystemEntity;
+import com.cudx.cloud.integration.enums.ApiKeyLocation;
+import com.cudx.cloud.integration.enums.IntegrationErrorCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -30,13 +31,15 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AuthResolver {
 
     private static final int MAX_TOKEN_RESPONSE_BYTES = 256 * 1024;
+    private static final int TOKEN_REQUEST_TIMEOUT_MS = 15_000;
+    private static final long DEFAULT_EXPIRES_IN_SECONDS = 3600L;
+    private static final long TOKEN_EXPIRY_BUFFER_SECONDS = 60L;
 
     private final SecretCryptoService cryptoService;
     private final ObjectMapper objectMapper;
     private final IntegrationSecurityProperties securityProperties;
     private final SafeOutboundHttpClient httpClient;
-    private final Map<UUID, CachedToken> tokenCache = new ConcurrentHashMap<>();
-    private final Map<UUID, Object> refreshLocks = new ConcurrentHashMap<>();
+    private final Map<UUID, RefreshSlot> refreshSlots = new ConcurrentHashMap<>();
 
     /**
      * 构造外部系统鉴权解析器。
@@ -63,12 +66,64 @@ public class AuthResolver {
             Map<String, String> queryParams
     ) {}
 
-    private record CachedToken(String accessToken, Instant expiresAt) {
-        boolean isValid() {
-            return accessToken != null && !accessToken.isBlank()
+    /**
+     * 本地缓存的 OAuth2 访问令牌条目（仅保存不可逆配置指纹与访问令牌，不缓存任何明文配置）。
+     *
+     * @param configFingerprint 不可逆 SHA-256 配置指纹
+     * @param accessToken       OAuth2 访问令牌
+     * @param expiresAt         本地安全过期时间
+     */
+    private record CachedToken(String configFingerprint, String accessToken, Instant expiresAt) {
+
+        /**
+         * 校验缓存令牌是否未过期且与当前系统配置指纹完全一致。
+         *
+         * @param expectedFingerprint 当前系统配置计算得到的 SHA-256 指纹
+         * @return 指纹一致且未过期返回 {@code true}，否则返回 {@code false}
+         */
+        boolean isValidFor(String expectedFingerprint) {
+            return expectedFingerprint != null
+                    && expectedFingerprint.equals(configFingerprint)
+                    && accessToken != null && !accessToken.isBlank()
                     && expiresAt != null && Instant.now().isBefore(expiresAt);
         }
     }
+
+    /**
+     * 每个系统的缓存同时作为刷新锁，驱逐后在途请求只能写入已移除的对象。
+     */
+    private static final class RefreshSlot {
+        /** 当前配置对应的访问令牌。 */
+        private volatile CachedToken token;
+    }
+
+    /**
+     * 本次解析阶段临时持有的 OAuth2 客户端凭据（仅存在于调用栈，不进入缓存）。
+     *
+     * @param tokenUrl     OAuth2 令牌端点地址
+     * @param clientId     OAuth2 客户端标识
+     * @param clientSecret OAuth2 客户端密钥
+     * @param scope        可选授权范围
+     */
+    private record OAuth2Credentials(
+            String tokenUrl,
+            String clientId,
+            String clientSecret,
+            String scope
+    ) {}
+
+    /**
+     * OAuth2 令牌获取上下文（封装系统 ID、不可逆配置指纹与临时凭据以控制方法参数个数）。
+     *
+     * @param systemId          外部系统 ID（可为空，为空时直接拉取不缓存）
+     * @param configFingerprint 不可逆 SHA-256 配置指纹
+     * @param credentials       已校验的 OAuth2 客户端凭据
+     */
+    private record OAuth2CacheContext(
+            UUID systemId,
+            String configFingerprint,
+            OAuth2Credentials credentials
+    ) {}
 
     /**
      * 根据外部系统配置解析本次出站调用所需的鉴权头或 Query 参数。
@@ -113,7 +168,12 @@ public class AuthResolver {
                 headers.put("Authorization", "Basic " + encoded);
             }
             case OAUTH2_CLIENT -> {
-                String token = getOrFetchOAuth2Token(system.getId(), config);
+                OAuth2Credentials credentials = extractAndValidateOAuth2Credentials(config);
+                // 使用结构化序列化保留字段边界，鉴权配置只使用密文参与摘要。
+                String configFingerprint = ControlledActionTokenSigner.sha256Hex(objectMapper.writeValueAsString(
+                        new String[]{system.getTenantId(), system.getBaseUrl(), system.getAuthConfigEnc()}));
+                OAuth2CacheContext cacheContext = new OAuth2CacheContext(system.getId(), configFingerprint, credentials);
+                String token = getOrFetchOAuth2Token(cacheContext);
                 headers.put("Authorization", "Bearer " + token);
             }
             default -> {
@@ -129,45 +189,19 @@ public class AuthResolver {
      * @param systemId 外部系统 ID
      */
     public void evictToken(UUID systemId) {
-        if (systemId != null) {
-            tokenCache.remove(systemId);
+        if (systemId == null) {
+            return;
         }
+        refreshSlots.remove(systemId);
     }
 
     /**
-     * 获取缓存中未过期的 OAuth2 访问令牌，过期或缺失时按系统粒度加锁刷新（防并发击穿）。
+     * 提取并校验 OAuth2 客户端模式必填配置项。
      *
-     * @param systemId 外部系统 ID（可为空，为空时直接拉取不缓存）
-     * @param config   解密后的 OAuth2 鉴权配置
-     * @return 可用的 OAuth2 Access Token
+     * @param config 解密后的 OAuth2 鉴权配置
+     * @return 校验通过的 OAuth2 凭据对象
      */
-    private String getOrFetchOAuth2Token(UUID systemId, Map<String, Object> config) {
-        if (systemId != null) {
-            // 双重检查锁：命中本地有效缓存直接返回，失效时按 systemId 串行刷新避免重复请求令牌端点
-            CachedToken cached = tokenCache.get(systemId);
-            if (cached != null && cached.isValid()) {
-                return cached.accessToken();
-            }
-            Object lock = refreshLocks.computeIfAbsent(systemId, k -> new Object());
-            synchronized (lock) {
-                CachedToken rechecked = tokenCache.get(systemId);
-                if (rechecked != null && rechecked.isValid()) {
-                    return rechecked.accessToken();
-                }
-                return fetchOAuth2TokenSafely(systemId, config);
-            }
-        }
-        return fetchOAuth2TokenSafely(null, config);
-    }
-
-    /**
-     * 通过安全出站客户端向 OAuth2 令牌端点请求客户端凭证令牌并写入本地缓存。
-     *
-     * @param systemId 外部系统 ID（可为空）
-     * @param config   解密后的 OAuth2 鉴权配置
-     * @return 获取到的 Access Token
-     */
-    private String fetchOAuth2TokenSafely(UUID systemId, Map<String, Object> config) {
+    private OAuth2Credentials extractAndValidateOAuth2Credentials(Map<String, Object> config) {
         String tokenUrl = str(config.get("tokenUrl"), "");
         String clientId = str(config.get("clientId"), "");
         String clientSecret = str(config.get("clientSecret"), "");
@@ -176,22 +210,60 @@ public class AuthResolver {
             // OAuth2 鉴权配置不完整（需填写 tokenUrl、clientId、clientSecret）
             throw BusinessException.of(IntegrationErrorCode.OAUTH2_CONFIG_INCOMPLETE);
         }
+        return new OAuth2Credentials(tokenUrl, clientId, clientSecret, scope);
+    }
+
+    /**
+     * 按系统串行刷新，同一系统的新配置即使未收到驱逐通知也不会使用旧令牌。
+     *
+     * @param ctx 本次令牌请求上下文
+     * @return 可用的访问令牌
+     */
+    private String getOrFetchOAuth2Token(OAuth2CacheContext ctx) {
+        if (ctx.systemId() == null) {
+            return fetchOAuth2TokenSafely(ctx, null);
+        }
+        RefreshSlot slot = refreshSlots.computeIfAbsent(ctx.systemId(), key -> new RefreshSlot());
+        CachedToken cached = slot.token;
+        if (cached != null && cached.isValidFor(ctx.configFingerprint())) {
+            return cached.accessToken();
+        }
+        synchronized (slot) {
+            CachedToken current = slot.token;
+            if (current != null && current.isValidFor(ctx.configFingerprint())) {
+                return current.accessToken();
+            }
+            slot.token = null;
+            return fetchOAuth2TokenSafely(ctx, slot);
+        }
+    }
+
+    /**
+     * 通过安全出站客户端换取令牌，只写入本次刷新持有的缓存对象。
+     *
+     * @param ctx 本次令牌请求上下文
+     * @param slot 当前缓存对象，无系统标识时为空
+     * @return 获取到的访问令牌
+     */
+    private String fetchOAuth2TokenSafely(OAuth2CacheContext ctx, RefreshSlot slot) {
+        UUID systemId = ctx.systemId();
+        OAuth2Credentials credentials = ctx.credentials();
 
         try {
             StringBuilder formBody = new StringBuilder();
             appendFormField(formBody, "grant_type", "client_credentials");
-            appendFormField(formBody, "client_id", clientId);
-            appendFormField(formBody, "client_secret", clientSecret);
-            if (!scope.isBlank()) {
-                appendFormField(formBody, "scope", scope);
+            appendFormField(formBody, "client_id", credentials.clientId());
+            appendFormField(formBody, "client_secret", credentials.clientSecret());
+            if (!credentials.scope().isBlank()) {
+                appendFormField(formBody, "scope", credentials.scope());
             }
 
             SafeOutboundHttpClient.OutboundRequest req = new SafeOutboundHttpClient.OutboundRequest(
-                    tokenUrl,
+                    credentials.tokenUrl(),
                     "POST",
                     Map.of("Content-Type", MediaType.APPLICATION_FORM_URLENCODED_VALUE),
                     formBody.toString(),
-                    15_000,
+                    TOKEN_REQUEST_TIMEOUT_MS,
                     securityProperties.isStrictExternalOnly(),
                     MAX_TOKEN_RESPONSE_BYTES
             );
@@ -211,7 +283,7 @@ public class AuthResolver {
                 // OAuth2 Token 响应中缺少 access_token
                 throw BusinessException.of(IntegrationErrorCode.OAUTH2_ACCESS_TOKEN_MISSING);
             }
-            long expiresIn = 3600L;
+            long expiresIn = DEFAULT_EXPIRES_IN_SECONDS;
             Object rawExp = respMap.get("expires_in");
             if (rawExp instanceof Number num) {
                 expiresIn = num.longValue();
@@ -222,10 +294,10 @@ public class AuthResolver {
                     log.debug("OAuth2 响应 expires_in 值非法（'{}'），回退默认有效期 3600 秒", rawExp);
                 }
             }
-            // 提前 60 秒过期留出网络缓冲窗口，同时保证最小缓存 30 秒防止频繁刷新
-            long safeTtl = Math.max(30L, expiresIn - 60L);
-            if (systemId != null) {
-                tokenCache.put(systemId, new CachedToken(accessToken, Instant.now().plusSeconds(safeTtl)));
+            // 剩余时间不足缓冲窗口时只用于本次调用，不延长短期令牌的有效期。
+            if (slot != null && expiresIn > TOKEN_EXPIRY_BUFFER_SECONDS) {
+                Instant expiresAt = Instant.now().plusSeconds(expiresIn - TOKEN_EXPIRY_BUFFER_SECONDS);
+                slot.token = new CachedToken(ctx.configFingerprint(), accessToken, expiresAt);
             }
             return accessToken;
         } catch (BusinessException ex) {
