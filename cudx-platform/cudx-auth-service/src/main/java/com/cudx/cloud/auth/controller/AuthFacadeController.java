@@ -41,10 +41,11 @@ public class AuthFacadeController {
     /**
      * 用户名密码登录请求体。
      *
-     * @param username 登录用户名
-     * @param password 登录明文密码
+     * @param username     登录用户名
+     * @param password     登录明文密码
+     * @param captchaToken 一次性人机验证票据（可选，取决于当前人机验证策略）
      */
-    public record LoginRequest(String username, String password) {
+    public record LoginRequest(String username, String password, String captchaToken) {
     }
 
     /**
@@ -81,7 +82,7 @@ public class AuthFacadeController {
     @Operation(summary = "账号密码登录（签发 OAuth2 RS256 双令牌）")
     @PostMapping("/login")
     public R<OAuth2LoginResponse> login(@RequestBody LoginRequest req) {
-        return R.ok(authFacadeService.login(req.username(), req.password()));
+        return R.ok(authFacadeService.login(req.username(), req.password(), req.captchaToken()));
     }
 
     /**

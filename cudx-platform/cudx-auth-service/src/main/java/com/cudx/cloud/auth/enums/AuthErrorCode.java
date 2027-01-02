@@ -29,7 +29,15 @@ public enum AuthErrorCode implements ErrorCode {
     PROFILE_UNAVAILABLE(503, "auth.user.profile_unavailable", "暂时无法获取用户资料，请稍后重试"),
     // 刷新令牌签发失败
     REFRESH_TOKEN_ISSUE_FAILED(500, "auth.token.refresh_issue_failed", "刷新令牌签发失败"),
-    ACCESS_TOKEN_ISSUE_FAILED(500, "auth.token.issue_failed", "访问令牌签发失败");
+    ACCESS_TOKEN_ISSUE_FAILED(500, "auth.token.issue_failed", "访问令牌签发失败"),
+    // 请先完成人机验证
+    CAPTCHA_REQUIRED(400, "auth.captcha.required", "请先完成人机验证"),
+    // 人机验证未通过或已过期，请重新验证
+    CAPTCHA_INVALID_OR_EXPIRED(400, "auth.captcha.invalid_or_expired", "人机验证未通过或已过期，请重新验证"),
+    // 获取验证过于频繁，请稍后再试
+    CAPTCHA_RATE_LIMITED(429, "auth.captcha.rate_limited", "获取验证过于频繁，请稍后再试"),
+    // 安全验证服务暂不可用，请稍后重试
+    CAPTCHA_SERVICE_UNAVAILABLE(503, "auth.captcha.service_unavailable", "安全验证服务暂不可用，请稍后重试");
 
     private final int code;
     private final String messageCode;

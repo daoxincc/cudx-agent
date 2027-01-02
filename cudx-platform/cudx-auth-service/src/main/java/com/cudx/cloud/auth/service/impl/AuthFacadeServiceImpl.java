@@ -5,6 +5,7 @@ import com.cudx.cloud.api.audit.dto.LoginAuditEventRequest;
 import com.cudx.cloud.api.audit.enums.LoginAuditEventType;
 import com.cudx.cloud.api.audit.enums.LoginAuditMethod;
 import com.cudx.cloud.api.system.client.SystemAuthClient;
+import com.cudx.cloud.auth.captcha.LoginCaptchaService;
 import com.cudx.cloud.auth.dto.OAuth2LoginResponse;
 import com.cudx.cloud.auth.dto.OAuth2TokenResponse;
 import com.cudx.cloud.auth.security.CudxUserDetails;
@@ -78,6 +79,7 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     private final AuditReporter auditReporter;
     private final String defaultWebClientId;
     private Environment environment;
+    private LoginCaptchaService loginCaptchaService;
 
     /**
      * 依赖聚合配置载体（遵循单方法参数不超过 4 个规范）。
@@ -145,19 +147,42 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
     }
 
     /**
-     * 校验用户名密码并签发标准 RS256 OAuth2 双令牌。
+     * 可选注入登录人机验证服务，用于在账号密码校验前强制核验一次性人机验证票据。
      *
-     * @param username 登录用户名
-     * @param password 登录明文密码
+     * @param loginCaptchaService 登录人机验证服务
+     */
+    @Autowired(required = false)
+    public void setLoginCaptchaService(LoginCaptchaService loginCaptchaService) {
+        this.loginCaptchaService = loginCaptchaService;
+    }
+
+    /**
+     * 校验人机验证票据、用户名密码并签发标准 RS256 OAuth2 双令牌。
+     *
+     * @param username     登录用户名
+     * @param password     登录明文密码
+     * @param captchaToken 一次性人机验证票据
      * @return 登录响应（含双令牌与用户画像）
      */
     @Override
-    public OAuth2LoginResponse login(String username, String password) {
+    public OAuth2LoginResponse login(String username, String password, String captchaToken) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             // 请输入用户名和密码
             throw BusinessException.of(AuthErrorCode.CREDENTIALS_REQUIRED);
         }
         String trimmedUsername = username.trim();
+        String clientIp = extractClientIp(currentHttpRequest());
+        if (loginCaptchaService != null) {
+            try {
+                loginCaptchaService.requireAndConsumeTokenIfNeeded(trimmedUsername, captchaToken, clientIp);
+            } catch (BusinessException ex) {
+                reportLoginEvent(new LoginAuditPayload(
+                        TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
+                        LoginAuditEventType.LOGIN, AuditStatus.FAILED, ex.getMessage()
+                ));
+                throw ex;
+            }
+        }
         if (SecurityBaselineValidator.isProdEnvironment(environment)) {
             if (SecurityBaselineValidator.DEMO_USERNAMES.contains(trimmedUsername.toLowerCase(java.util.Locale.ROOT))) {
                 reportLoginEvent(new LoginAuditPayload(
@@ -180,6 +205,9 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         try {
             user = loadActiveUser(trimmedUsername);
         } catch (BusinessException ex) {
+            if (loginCaptchaService != null) {
+                loginCaptchaService.recordLoginFailure(trimmedUsername, clientIp);
+            }
             reportLoginEvent(new LoginAuditPayload(
                     TenantConstants.DEFAULT_TENANT, null, null, trimmedUsername,
                     LoginAuditEventType.LOGIN, AuditStatus.FAILED, ex.getMessage()
@@ -188,6 +216,9 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         }
         UUID activeOrgUuid = parseUuidOrNull(user.getActiveOrgId());
         if (!passwordEncoder.matches(password, user.getPassword())) {
+            if (loginCaptchaService != null) {
+                loginCaptchaService.recordLoginFailure(trimmedUsername, clientIp);
+            }
             reportLoginEvent(new LoginAuditPayload(
                     user.getTenantId(), activeOrgUuid, user.getUserId(), user.getUsername(),
                     LoginAuditEventType.LOGIN, AuditStatus.FAILED, "用户名或密码错误"
@@ -200,6 +231,10 @@ public class AuthFacadeServiceImpl implements AuthFacadeService {
         RegisteredClient client = loadDefaultWebClient();
         OAuth2Authorization authorization = issueAuthorization(client, user, PasswordGrantAuthenticationToken.PASSWORD_GRANT_TYPE);
         authorizationService.save(authorization);
+
+        if (loginCaptchaService != null) {
+            loginCaptchaService.clearLoginFailures(trimmedUsername, clientIp);
+        }
 
         reportLoginEvent(new LoginAuditPayload(
                 user.getTenantId(), activeOrgUuid, user.getUserId(), user.getUsername(),

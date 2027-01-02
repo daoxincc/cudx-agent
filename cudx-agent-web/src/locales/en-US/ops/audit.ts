@@ -236,6 +236,10 @@ export default {
     accessTokenTtlSeconds: 'Access Token TTL (sec)',
     accessTokenTtlTip: 'Range 300–86400s (default 7200s = 2h)',
     refreshTokenTtlSeconds: 'Refresh Token / Session TTL (sec)',
-    refreshTokenTtlTip: 'Range 3600–2592000s (default 43200s = 12h, must be >= access TTL)'
+    refreshTokenTtlTip: 'Range 3600–2592000s (default 43200s = 12h, must be >= access TTL)',
+    loginCaptchaMode: 'Login Captcha Policy',
+    loginCaptchaModeTip: 'Switch dynamically between always required, adaptive after failures, or disabled',
+    loginCaptchaFailThreshold: 'Failure Trigger Threshold',
+    loginCaptchaFailThresholdTip: 'Require captcha after this many consecutive failures per account or IP within 15 min (1–20)'
   }
 } as const

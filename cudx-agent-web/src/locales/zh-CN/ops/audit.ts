@@ -236,6 +236,10 @@ export default {
     accessTokenTtlSeconds: '访问令牌有效期（秒）',
     accessTokenTtlTip: '范围 300~86400 秒（默认 7200 秒即 2 小时）',
     refreshTokenTtlSeconds: '刷新令牌 / 会话有效期（秒）',
-    refreshTokenTtlTip: '范围 3600~2592000 秒（默认 43200 秒即 12 小时，且不小于访问令牌有效期）'
+    refreshTokenTtlTip: '范围 3600~2592000 秒（默认 43200 秒即 12 小时，且不小于访问令牌有效期）',
+    loginCaptchaMode: '登录人机验证策略',
+    loginCaptchaModeTip: '支持实时切换：每次登录必验、连续失败超限后自动触发或关闭',
+    loginCaptchaFailThreshold: '连续失败触发阈值（次）',
+    loginCaptchaFailThresholdTip: '同账号或来源 IP 在 15 分钟内连续失败达到该次数后自动弹出人机验证（1~20 次）'
   }
 } as const

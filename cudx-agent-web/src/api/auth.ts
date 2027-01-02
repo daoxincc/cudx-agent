@@ -57,6 +57,43 @@ export interface LoginResult {
   user: UserProfile
 }
 
+export type LoginCaptchaMode = 'ALWAYS' | 'ADAPTIVE' | 'DISABLED'
+
+export interface CaptchaPolicy {
+  mode: LoginCaptchaMode
+  required: boolean
+  failThreshold: number
+}
+
+export interface CaptchaChallenge {
+  captchaId: string
+  backgroundImage: string
+  sliderImage: string
+  canvasWidth: number
+  canvasHeight: number
+  sliderSize: number
+  sliderY: number
+  expiresInSeconds: number
+}
+
+export interface CaptchaTrailPoint {
+  x: number
+  y: number
+  t: number
+}
+
+export interface CaptchaVerifyPayload {
+  captchaId: string
+  offsetX: number
+  durationMs: number
+  trail: CaptchaTrailPoint[]
+}
+
+export interface CaptchaVerifyResult {
+  captchaToken: string
+  expiresInSeconds: number
+}
+
 export interface OAuth2StandardTokenResponse {
   access_token: string
   refresh_token?: string
@@ -67,12 +104,39 @@ export interface OAuth2StandardTokenResponse {
 }
 
 export const authApi = {
-  /** 校验账号密码并签发标准 RS256 OAuth2 双令牌与用户画像 */
-  login: (username: string, password: string) =>
+  /** 查询当前登录人机验证策略 */
+  getCaptchaPolicy: (username?: string) => {
+    const query = username?.trim() ? `?username=${encodeURIComponent(username.trim())}` : ''
+    return request<CaptchaPolicy>(`/api/v1/auth/captcha/policy${query}`, {
+      silent: true,
+      skipAuthRedirect: true
+    })
+  },
+  /** 获取行为式滑块拼图挑战 */
+  createCaptchaChallenge: () =>
+    request<CaptchaChallenge>('/api/v1/auth/captcha/challenge', {
+      method: 'POST',
+      silent: true,
+      skipAuthRedirect: true
+    }),
+  /** 核验滑块拼图偏移与轨迹并获取一次性登录票据 */
+  verifyCaptcha: (payload: CaptchaVerifyPayload) =>
+    request<CaptchaVerifyResult>('/api/v1/auth/captcha/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      silent: true,
+      skipAuthRedirect: true
+    }),
+  /** 校验账号密码（及人机验证票据）并签发标准 RS256 OAuth2 双令牌与用户画像 */
+  login: (username: string, password: string, captchaToken?: string | null) =>
     request<LoginResult>('/api/v1/auth/login', {
       method: 'POST',
       headers: withEncryptFields('password'),
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({
+        username,
+        password,
+        captchaToken: captchaToken || undefined
+      }),
       silent: true,
       skipAuthRedirect: true
     }),

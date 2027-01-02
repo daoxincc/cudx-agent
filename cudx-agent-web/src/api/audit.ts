@@ -318,17 +318,21 @@ export interface SessionPolicyConfig {
   clientId: string
   accessTokenTtlSeconds: number
   refreshTokenTtlSeconds: number
+  loginCaptchaMode: 'ALWAYS' | 'ADAPTIVE' | 'DISABLED'
+  loginCaptchaFailThreshold: number
 }
 
-/** 查询登录会话令牌有效期策略 */
+/** 查询登录会话令牌有效期与登录人机验证策略 */
 export async function fetchSessionPolicy(): Promise<SessionPolicyConfig> {
   return request<SessionPolicyConfig>('/api/v1/auth/sessions/policy')
 }
 
-/** 更新登录会话令牌有效期策略 */
+/** 更新登录会话令牌有效期与登录人机验证策略 */
 export async function updateSessionPolicy(payload: {
   accessTokenTtlSeconds: number
   refreshTokenTtlSeconds: number
+  loginCaptchaMode: 'ALWAYS' | 'ADAPTIVE' | 'DISABLED'
+  loginCaptchaFailThreshold: number
 }): Promise<SessionPolicyConfig> {
   return request<SessionPolicyConfig>('/api/v1/auth/sessions/policy', {
     method: 'PUT',

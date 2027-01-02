@@ -49,6 +49,18 @@ test.describe('认证与登录页 E2E', () => {
       })
     })
 
+    await page.route('**/api/v1/auth/captcha/policy**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: 0,
+          message: 'OK',
+          data: { mode: 'DISABLED', required: false, failThreshold: 3 }
+        })
+      })
+    })
+
     await page.route('**/api/v1/crypto/public-key', async (route) => {
       await route.fulfill({
         status: 200,
@@ -118,5 +130,49 @@ test.describe('认证与登录页 E2E', () => {
 
     await expect(page).toHaveURL(/\/no-org$/)
     expect(capturedEncryptedPassword.startsWith('ENC:')).toBe(true)
+  })
+
+  test('开启人机验证策略时点击登录弹出滑块验证弹窗', async ({ page }) => {
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+    await page.route('**/api/v1/auth/captcha/policy**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: 0,
+          message: 'OK',
+          data: { mode: 'ALWAYS', required: true, failThreshold: 3 }
+        })
+      })
+    })
+
+    await page.route('**/api/v1/auth/captcha/challenge', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: 0,
+          message: 'OK',
+          data: {
+            captchaId: 'e2e-captcha-1',
+            backgroundImage: tinyPng,
+            sliderImage: tinyPng,
+            canvasWidth: 320,
+            canvasHeight: 160,
+            sliderSize: 60,
+            sliderY: 42,
+            expiresInSeconds: 120
+          }
+        })
+      })
+    })
+
+    await page.goto('/login')
+    await page.getByRole('button', { name: /admin \/ admin123/ }).click()
+    await page.getByRole('button', { name: '登录' }).click()
+
+    await expect(page.getByText('安全验证')).toBeVisible()
+    await expect(page.getByText('向右拖动滑块完成拼图')).toBeVisible()
   })
 })

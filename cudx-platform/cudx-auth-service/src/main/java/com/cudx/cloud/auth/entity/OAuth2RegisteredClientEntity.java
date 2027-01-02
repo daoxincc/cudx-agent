@@ -2,11 +2,8 @@ package com.cudx.cloud.auth.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
-import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -70,6 +67,14 @@ public class OAuth2RegisteredClientEntity {
     /** 刷新令牌有效期（秒） */
     @TableField("refresh_token_ttl_seconds")
     private Integer refreshTokenTtlSeconds;
+
+    /** 登录人机验证模式（ALWAYS / ADAPTIVE / DISABLED） */
+    @TableField("login_captcha_mode")
+    private String loginCaptchaMode;
+
+    /** 自适应人机验证连续失败触发阈值（次） */
+    @TableField("login_captcha_fail_threshold")
+    private Integer loginCaptchaFailThreshold;
 
     /** 是否强制要求 PKCE 校验 */
     @TableField("require_proof_key")

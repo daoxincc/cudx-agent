@@ -36,6 +36,15 @@ spring:
         file-extension: yaml
 
 cudx:
+  auth:
+    captcha:
+      default-mode: ${CUDX_AUTH_CAPTCHA_DEFAULT_MODE:ALWAYS}
+      force-override-mode: ${CUDX_AUTH_CAPTCHA_FORCE_MODE:}
+      default-fail-threshold: ${CUDX_AUTH_CAPTCHA_FAIL_THRESHOLD:3}
+      challenge-ttl-seconds: ${CUDX_AUTH_CAPTCHA_CHALLENGE_TTL_SECONDS:120}
+      token-ttl-seconds: ${CUDX_AUTH_CAPTCHA_TOKEN_TTL_SECONDS:60}
+      tolerance-px: ${CUDX_AUTH_CAPTCHA_TOLERANCE_PX:6}
+      rate-limit-per-minute: ${CUDX_AUTH_CAPTCHA_RATE_LIMIT_PER_MINUTE:30}
   oauth2:
     issuer: ${CUDX_OAUTH2_ISSUER:http://localhost:8090}
     default-web-client-id: ${CUDX_OAUTH2_WEB_CLIENT_ID:cudx-web}

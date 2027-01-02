@@ -2256,6 +2256,8 @@ CREATE TABLE IF NOT EXISTS auth_center.oauth2_registered_client (
     scopes                        VARCHAR(1000) NOT NULL,
     access_token_ttl_seconds      INTEGER       NOT NULL DEFAULT 7200,
     refresh_token_ttl_seconds     INTEGER       NOT NULL DEFAULT 43200,
+    login_captcha_mode            VARCHAR(16)   NOT NULL DEFAULT 'ALWAYS',
+    login_captcha_fail_threshold  INTEGER       NOT NULL DEFAULT 3,
     require_proof_key             BOOLEAN       NOT NULL DEFAULT FALSE,
     require_authorization_consent BOOLEAN       NOT NULL DEFAULT FALSE,
     enabled                       BOOLEAN       NOT NULL DEFAULT TRUE,
@@ -2280,6 +2282,8 @@ COMMENT ON COLUMN auth_center.oauth2_registered_client.post_logout_redirect_uris
 COMMENT ON COLUMN auth_center.oauth2_registered_client.scopes IS '允许申请的权限范围（逗号分隔）';
 COMMENT ON COLUMN auth_center.oauth2_registered_client.access_token_ttl_seconds IS '访问令牌有效期（秒）';
 COMMENT ON COLUMN auth_center.oauth2_registered_client.refresh_token_ttl_seconds IS '刷新令牌有效期（秒）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.login_captcha_mode IS '登录人机验证模式（ALWAYS 每次必验 / ADAPTIVE 连续失败触发 / DISABLED 关闭）';
+COMMENT ON COLUMN auth_center.oauth2_registered_client.login_captcha_fail_threshold IS '自适应人机验证触发阈值（同账号或来源 IP 连续登录失败次数）';
 COMMENT ON COLUMN auth_center.oauth2_registered_client.require_proof_key IS '是否强制启用 PKCE 校验';
 COMMENT ON COLUMN auth_center.oauth2_registered_client.require_authorization_consent IS '是否需要用户手动确认授权同意页';
 COMMENT ON COLUMN auth_center.oauth2_registered_client.enabled IS '是否启用该客户端';
@@ -4674,9 +4678,9 @@ VALUES
 ON CONFLICT (perm_code) DO NOTHING;
 
 UPDATE system_admin.sys_permission
-SET i18n_names = COALESCE(i18n_names, '{}'::jsonb) || jsonb_build_object('en-US', 'Edit Audit Policy')
+SET i18n_labels = COALESCE(i18n_labels, '{}'::jsonb) || jsonb_build_object('en-US', 'Edit Audit Policy')
 WHERE perm_code = 'audit:policy:edit'
-  AND NOT (COALESCE(i18n_names, '{}'::jsonb) ? 'en-US');
+  AND NOT (COALESCE(i18n_labels, '{}'::jsonb) ? 'en-US');
 
 INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
 SELECT DISTINCT rp.tenant_id, rp.role_code, 'audit:policy:edit'
@@ -4758,6 +4762,32 @@ FROM (VALUES
     ('wf_task_status',    'TRANSFERRED',  'Transferred'),
     ('wf_task_status',    'CANCELLED',    'Cancelled'),
     ('wf_task_status',    'EXPIRED',      'Expired')
+) AS v(dict_code, item_value, en_label)
+WHERE d.dict_code = v.dict_code
+  AND d.item_value = v.item_value
+  AND NOT (COALESCE(d.i18n_labels, '{}'::jsonb) ? 'en-US');
+
+-- 登录人机验证策略数据字典
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000068', 'default', 'auth_captcha_mode', '登录人机验证模式', 'ACTIVE', TRUE, '登录认证人机验证触发策略（每次必验/失败超限触发/关闭）', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000681', 'default', 'auth_captcha_mode', '每次登录必验', 'ALWAYS',   'primary', TRUE,  10, 'ACTIVE', '每次账号密码登录均需完成人机滑块验证', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000682', 'default', 'auth_captcha_mode', '失败超限触发', 'ADAPTIVE', 'warning', FALSE, 20, 'ACTIVE', '同账号或同来源 IP 连续失败达到阈值后自动触发人机验证', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000683', 'default', 'auth_captcha_mode', '关闭验证',     'DISABLED', 'info',    FALSE, 30, 'ACTIVE', '关闭登录人机验证（仅建议内网受控或测试环境使用）', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+UPDATE system_admin.sys_dict_item AS d
+SET i18n_labels = COALESCE(d.i18n_labels, '{}'::jsonb) || jsonb_build_object('en-US', v.en_label)
+FROM (VALUES
+    ('auth_captcha_mode', 'ALWAYS',   'Always Required'),
+    ('auth_captcha_mode', 'ADAPTIVE', 'Adaptive (After Failures)'),
+    ('auth_captcha_mode', 'DISABLED', 'Disabled')
 ) AS v(dict_code, item_value, en_label)
 WHERE d.dict_code = v.dict_code
   AND d.item_value = v.item_value

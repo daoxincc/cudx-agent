@@ -12,5 +12,17 @@ export default {
   demoTitle: '初始演示账号（点击快速填充）',
   roleAdmin: '管理员',
   roleDev: '研发',
-  roleGuest: '访客'
+  roleGuest: '访客',
+  captcha: {
+    dialogTitle: '安全验证',
+    subtitle: '请拖动下方滑块完成拼图验证',
+    refresh: '换一张',
+    loading: '正在加载安全验证...',
+    loadFailed: '获取安全验证失败，请点击重试',
+    retry: '重新加载',
+    dragHint: '向右拖动滑块完成拼图',
+    verifying: '正在校验...',
+    verifiedSuccess: '验证通过',
+    verifyFailed: '验证未通过，请重试'
+  }
 } as const

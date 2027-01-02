@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { authApi } from '@/api/auth'
+import { authApi, type LoginCaptchaMode } from '@/api/auth'
 import { setAccessToken, setRefreshToken } from '@/utils/http'
 import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import BizLocaleSwitcher from '@/components/BizLocaleSwitcher.vue'
+import BizLoginCaptchaDialog from '@/components/BizLoginCaptchaDialog.vue'
 import BizThemeSwitcher from '@/components/BizThemeSwitcher.vue'
 import brandLogoUrl from '@/assets/brand/cudx-logo.png'
 
@@ -21,17 +22,30 @@ const form = reactive({
 })
 const loading = ref(false)
 const errorMsg = ref('')
+const captchaDialogVisible = ref(false)
+const captchaMode = ref<LoginCaptchaMode>('ALWAYS')
+const captchaRequired = ref(true)
 
-async function handleLogin() {
-  errorMsg.value = ''
-  if (!form.username.trim() || !form.password) {
-    // 请输入用户名和密码
-    errorMsg.value = t('auth.credentialsRequired')
-    return
+async function refreshCaptchaPolicy(username?: string) {
+  try {
+    const policy = await authApi.getCaptchaPolicy(username)
+    captchaMode.value = policy.mode
+    captchaRequired.value = policy.required
+  } catch {
+    // 策略接口异常时按安全默认要求人机验证
+    captchaMode.value = 'ALWAYS'
+    captchaRequired.value = true
   }
+}
+
+onMounted(() => {
+  void refreshCaptchaPolicy()
+})
+
+async function submitLogin(captchaToken?: string) {
   loading.value = true
   try {
-    const result = await authApi.login(form.username.trim(), form.password)
+    const result = await authApi.login(form.username.trim(), form.password, captchaToken)
     setAccessToken(result.accessToken)
     setRefreshToken(result.refreshToken || null)
     authStore.setUserSession(result.user)
@@ -41,11 +55,36 @@ async function handleLogin() {
     ElMessage.success(t('auth.welcomeBack', { name: result.user.nickname }))
     await router.replace(firstPath)
   } catch (err: any) {
+    if (err?.messageCode === 'auth.captcha.required') {
+      captchaRequired.value = true
+      captchaDialogVisible.value = true
+      return
+    }
     // 登录失败，请检查账号或密码
     errorMsg.value = err?.message || t('auth.loginFailed')
+    void refreshCaptchaPolicy(form.username.trim())
   } finally {
     loading.value = false
   }
+}
+
+async function handleLogin() {
+  errorMsg.value = ''
+  if (!form.username.trim() || !form.password) {
+    // 请输入用户名和密码
+    errorMsg.value = t('auth.credentialsRequired')
+    return
+  }
+  await refreshCaptchaPolicy(form.username.trim())
+  if (captchaRequired.value) {
+    captchaDialogVisible.value = true
+    return
+  }
+  await submitLogin()
+}
+
+async function handleCaptchaVerified(captchaToken: string) {
+  await submitLogin(captchaToken)
 }
 
 function fillDemo(username: string, password: string) {
@@ -130,6 +169,8 @@ function fillDemo(username: string, password: string) {
         </div>
       </div>
     </div>
+
+    <BizLoginCaptchaDialog v-model="captchaDialogVisible" @verified="handleCaptchaVerified" />
   </div>
 </template>
 

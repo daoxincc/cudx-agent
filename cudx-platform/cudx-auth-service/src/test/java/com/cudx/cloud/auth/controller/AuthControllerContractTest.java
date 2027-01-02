@@ -107,10 +107,10 @@ class AuthControllerContractTest {
     /** 登录及续签保留令牌字段与用户资料。 */
     @Test
     void loginAndRefresh() throws Exception {
-        when(facade.login("alice", "sample")).thenReturn(
+        when(facade.login("alice", "sample", "cap-token-1")).thenReturn(
                 new OAuth2LoginResponse("access", "first", "Bearer", 600, Map.of("name", "alice")));
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"alice\",\"password\":\"sample\"}"))
+                        .content("{\"username\":\"alice\",\"password\":\"sample\",\"captchaToken\":\"cap-token-1\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.user.name").value("alice"))
                 .andExpect(jsonPath("$.data.refreshToken").value("first"));
         when(facade.refresh("first")).thenReturn(new OAuth2TokenResponse("next", "second", "Bearer", 600));

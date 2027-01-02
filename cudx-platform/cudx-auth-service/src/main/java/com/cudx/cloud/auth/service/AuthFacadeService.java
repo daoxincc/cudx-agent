@@ -15,7 +15,19 @@ public interface AuthFacadeService {
      * @param password 登录明文密码
      * @return 包含双令牌与用户画像的登录结果
      */
-    OAuth2LoginResponse login(String username, String password);
+    default OAuth2LoginResponse login(String username, String password) {
+        return login(username, password, null);
+    }
+
+    /**
+     * 校验人机验证票据与用户名密码并签发标准 RS256 OAuth2 访问令牌与刷新令牌。
+     *
+     * @param username     登录用户名
+     * @param password     登录明文密码
+     * @param captchaToken 一次性人机验证票据（按当前人机验证策略决定是否必填）
+     * @return 包含双令牌与用户画像的登录结果
+     */
+    OAuth2LoginResponse login(String username, String password, String captchaToken);
 
     /**
      * 使用 Refresh Token 换取最新的 RS256 访问令牌与轮换后的刷新令牌（同步刷新最新角色权限）。

@@ -12,5 +12,17 @@ export default {
   demoTitle: 'Demo Accounts (click to autofill)',
   roleAdmin: 'Admin',
   roleDev: 'Developer',
-  roleGuest: 'Guest'
+  roleGuest: 'Guest',
+  captcha: {
+    dialogTitle: 'Security Verification',
+    subtitle: 'Drag the slider below to complete the puzzle',
+    refresh: 'Refresh',
+    loading: 'Loading verification...',
+    loadFailed: 'Failed to load verification, please retry',
+    retry: 'Reload',
+    dragHint: 'Slide right to fit the puzzle',
+    verifying: 'Verifying...',
+    verifiedSuccess: 'Verified',
+    verifyFailed: 'Verification failed, please try again'
+  }
 } as const

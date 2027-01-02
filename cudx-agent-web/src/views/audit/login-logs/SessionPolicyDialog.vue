@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import BizDictRadio from '@/components/BizDictRadio.vue'
 import CudxDialog from '@/components/CudxDialog.vue'
 import { fetchSessionPolicy, updateSessionPolicy } from '@/api/audit'
 import { showApiError } from '@/utils/http'
@@ -11,9 +12,16 @@ const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 
-const form = reactive({
+const form = reactive<{
+  accessTokenTtlSeconds: number
+  refreshTokenTtlSeconds: number
+  loginCaptchaMode: 'ALWAYS' | 'ADAPTIVE' | 'DISABLED'
+  loginCaptchaFailThreshold: number
+}>({
   accessTokenTtlSeconds: 7200,
-  refreshTokenTtlSeconds: 43200
+  refreshTokenTtlSeconds: 43200,
+  loginCaptchaMode: 'ALWAYS',
+  loginCaptchaFailThreshold: 3
 })
 
 async function open() {
@@ -23,6 +31,8 @@ async function open() {
     const data = await fetchSessionPolicy()
     form.accessTokenTtlSeconds = data.accessTokenTtlSeconds
     form.refreshTokenTtlSeconds = data.refreshTokenTtlSeconds
+    form.loginCaptchaMode = data.loginCaptchaMode || 'ALWAYS'
+    form.loginCaptchaFailThreshold = data.loginCaptchaFailThreshold || 3
   } catch (err: unknown) {
     // 加载会话有效期策略失败
     showApiError(err, t('ops.audit.sessionPolicy.loadFailed'))
@@ -78,6 +88,33 @@ defineExpose({ open })
         />
         <!-- 范围 3600~2592000 秒（默认 43200 秒即 12 小时，且不小于访问令牌有效期） -->
         <div class="policy-tip">{{ t('ops.audit.sessionPolicy.refreshTokenTtlTip') }}</div>
+      </el-form-item>
+      <el-divider />
+      <!-- 登录人机验证策略 -->
+      <el-form-item :label="t('ops.audit.sessionPolicy.loginCaptchaMode')">
+        <BizDictRadio
+          v-model="form.loginCaptchaMode"
+          code="auth_captcha_mode"
+          option-type="button"
+        />
+        <!-- 支持实时切换：每次登录必验、连续失败超限后自动触发或关闭 -->
+        <div class="policy-tip">{{ t('ops.audit.sessionPolicy.loginCaptchaModeTip') }}</div>
+      </el-form-item>
+      <!-- 连续失败触发阈值（次） -->
+      <el-form-item
+        v-if="form.loginCaptchaMode === 'ADAPTIVE'"
+        :label="t('ops.audit.sessionPolicy.loginCaptchaFailThreshold')"
+      >
+        <el-input-number
+          v-model="form.loginCaptchaFailThreshold"
+          :min="1"
+          :max="20"
+          :step="1"
+          controls-position="right"
+          style="width: 100%"
+        />
+        <!-- 同账号或来源 IP 在 15 分钟内连续失败达到该次数后自动弹出人机验证（1~20 次） -->
+        <div class="policy-tip">{{ t('ops.audit.sessionPolicy.loginCaptchaFailThresholdTip') }}</div>
       </el-form-item>
     </el-form>
     <template #footer>
