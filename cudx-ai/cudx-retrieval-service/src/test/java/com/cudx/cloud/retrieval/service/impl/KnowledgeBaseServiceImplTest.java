@@ -253,7 +253,7 @@ class KnowledgeBaseServiceImplTest {
         verify(kbMapper).update(any(LambdaUpdateWrapper.class));
 
         service.deleteKnowledgeBase(id);
-        verify(chunkMapper).deleteByKbId(id);
+        verify(chunkMapper).deleteByKbId(TENANT, id);
         verify(docMapper).delete(any(LambdaQueryWrapper.class));
         verify(kbMapper).delete(any(LambdaQueryWrapper.class));
     }
@@ -295,7 +295,7 @@ class KnowledgeBaseServiceImplTest {
         kb.setUserId("admin-1");
         kb.setVisibilityScope(VisibilityScope.ORG.name());
         when(kbMapper.selectById(kbId)).thenReturn(kb);
-        when(docMapper.selectDocumentsByKbId(kbId)).thenReturn(List.of(Map.of("id", docId)));
+        when(docMapper.selectDocumentsByKbId(TENANT, kbId)).thenReturn(List.of(Map.of("id", docId)));
 
         assertEquals(1, service.listDocuments(kbId).size());
 
@@ -327,11 +327,11 @@ class KnowledgeBaseServiceImplTest {
         assertEquals("guide.pdf", pageResult.records().getFirst().get("file_name"));
 
         when(docMapper.selectById(docId)).thenReturn(docEntity);
-        when(chunkMapper.selectChunksByDocId(docId)).thenReturn(List.of(Map.of("chunk_index", 0)));
+        when(chunkMapper.selectChunksByDocId(TENANT, docId)).thenReturn(List.of(Map.of("chunk_index", 0)));
         assertEquals(1, service.listChunks(docId).size());
 
         service.deleteDocument(docId);
-        verify(chunkMapper).deleteByDocId(docId);
+        verify(chunkMapper).deleteByDocId(TENANT, docId);
         verify(docMapper).delete(any(LambdaQueryWrapper.class));
     }
 

@@ -17,6 +17,7 @@ public interface DocumentFileMapper extends BaseMapper<DocumentFileEntity> {
     /**
      * 按知识库 ID 查询文档清单（按创建时间倒序）。
      *
+     * @param tenantId 租户标识
      * @param kbId 知识库 ID
      * @return 文档列表
      */
@@ -24,10 +25,10 @@ public interface DocumentFileMapper extends BaseMapper<DocumentFileEntity> {
             SELECT id, kb_id, session_id, file_name, file_type, file_size, file_object_id,
                    parse_status, chunk_count, error_message, created_at
             FROM retrieval.document_file
-            WHERE kb_id = #{kbId}
+            WHERE tenant_id = #{tenantId} AND kb_id = #{kbId}
             ORDER BY created_at DESC
             """)
-    List<Map<String, Object>> selectDocumentsByKbId(@Param("kbId") UUID kbId);
+    List<Map<String, Object>> selectDocumentsByKbId(@Param("tenantId") String tenantId, @Param("kbId") UUID kbId);
 
     /**
      * 获取知识库级共享事务锁（允许同库并发登记新文档，与知识库删除排他锁互斥）。

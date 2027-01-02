@@ -2,6 +2,8 @@ package com.cudx.cloud.retrieval.pg;
 
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
+import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
+import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
@@ -28,6 +31,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -58,6 +62,12 @@ class RetrievalPostgresIntegrationTest {
 
     @Autowired
     private KnowledgeBaseMapper knowledgeBaseMapper;
+
+    @Autowired
+    private DocumentChunkMapper chunkMapper;
+
+    @Autowired
+    private DocumentFileMapper documentMapper;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -205,6 +215,51 @@ class RetrievalPostgresIntegrationTest {
         assertTrue(((String) retrieval).contains("8"));
         assertEquals(0L, ((Number) rowA.get("doc_count")).longValue());
         assertEquals(0L, ((Number) rowA.get("total_chunks")).longValue());
+    }
+
+    /** 即使其他租户的文档误关联本库，统计仍只包含本租户文档。 */
+    @Test
+    void statsExcludeMismatchedDocuments() {
+        UUID kbId = insertKb(TENANT_A, "统计隔离", "{}", "{}");
+        jdbcTemplate.update("""
+                INSERT INTO retrieval.document_file (tenant_id, kb_id, file_name, chunk_count)
+                VALUES (?, ?, 'own.txt', 3), (?, ?, 'other.txt', 8)
+                """, TENANT_A, kbId, TENANT_B, kbId);
+        assertEquals(List.of("own.txt"), documentMapper.selectDocumentsByKbId(TENANT_A, kbId)
+                .stream().map(row -> row.get("file_name")).toList());
+        Map<String, Object> stats = knowledgeBaseMapper.selectKnowledgeBasesWithStats(TENANT_A).getFirst();
+        assertEquals(1L, ((Number) stats.get("doc_count")).longValue());
+        assertEquals(3L, ((Number) stats.get("total_chunks")).longValue());
+    }
+
+    /** 同一关联编号下只读取和删除本租户切片，父块也必须来自同一租户和文档。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void chunkReadsAndDeletesStayWithinTenant() {
+        // 精简测试表仅用于判空，事务回滚时还原列结构，无需安装向量扩展。
+        jdbcTemplate.execute("ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS embedding REAL[]");
+        UUID kbId = UuidV7Util.nextId();
+        UUID docId = UuidV7Util.nextId();
+        UUID otherParent = UuidV7Util.nextId();
+        jdbcTemplate.update("""
+                INSERT INTO retrieval.document_chunk
+                    (id, tenant_id, kb_id, doc_id, chunk_index, content, parent_chunk_id)
+                VALUES (?, ?, ?, ?, 0, 'other', NULL), (?, ?, ?, ?, 1, 'own', ?)
+                """, otherParent, TENANT_B, kbId, docId, UuidV7Util.nextId(), TENANT_A, kbId, docId, otherParent);
+        List<Map<String, Object>> rows = chunkMapper.selectChunksByDocId(TENANT_A, docId);
+        assertEquals(1, rows.size());
+        assertEquals("own", rows.getFirst().get("content"));
+        assertNull(rows.getFirst().get("parent_content"));
+
+        chunkMapper.deleteByDocId(TENANT_A, docId);
+        assertTrue(chunkMapper.selectChunksByDocId(TENANT_A, docId).isEmpty());
+        jdbcTemplate.update("""
+                INSERT INTO retrieval.document_chunk (tenant_id, kb_id, doc_id, chunk_index, content)
+                VALUES (?, ?, ?, 2, 'new')
+                """, TENANT_A, kbId, docId);
+        chunkMapper.deleteByKbId(TENANT_A, kbId);
+        assertTrue(chunkMapper.selectChunksByDocId(TENANT_A, docId).isEmpty());
+        assertEquals("other", chunkMapper.selectChunksByDocId(TENANT_B, docId).getFirst().get("content"));
     }
 
     private UUID insertKb(String tenantId, String name, String ingestionConfig, String retrievalConfig) {

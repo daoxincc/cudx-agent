@@ -268,7 +268,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         for (DocumentFileEntity doc : docs) {
             docMapper.lockDocExclusive(doc.getId());
         }
-        chunkMapper.deleteByKbId(kbId);
+        chunkMapper.deleteByKbId(ctx.tenantId(), kbId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getKbId, kbId)
                 .eq(DocumentFileEntity::getTenantId, ctx.tenantId()));
@@ -287,7 +287,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     public List<Map<String, Object>> listDocuments(UUID kbId) {
         UserContext ctx = accessSupport.requireUser();
         accessSupport.requireAccessibleKb(kbId, ctx);
-        return docMapper.selectDocumentsByKbId(kbId);
+        return docMapper.selectDocumentsByKbId(ctx.tenantId(), kbId);
     }
 
     /**
@@ -353,7 +353,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     public List<Map<String, Object>> listChunks(UUID docId) {
         UserContext ctx = accessSupport.requireUser();
         accessSupport.requireAccessibleDoc(docId, ctx);
-        return chunkMapper.selectChunksByDocId(docId);
+        return chunkMapper.selectChunksByDocId(ctx.tenantId(), docId);
     }
 
     /**
@@ -369,7 +369,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         // 获取文档排他锁，与后台摄取写切片短事务严格串行，避免删除后残留无归属切片
         docMapper.lockDocExclusive(docId);
         DocumentFileEntity existing = accessSupport.requireManageableDoc(docId, ctx);
-        chunkMapper.deleteByDocId(docId);
+        chunkMapper.deleteByDocId(ctx.tenantId(), docId);
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getId, docId)
                 .eq(DocumentFileEntity::getTenantId, ctx.tenantId()));

@@ -119,6 +119,7 @@ public interface DocumentChunkMapper {
     /**
      * 查询指定文档的可检索切片列表（自动左连接父块表还原父块原文，排除纯承载用的 PARENT 行，最多 500 条）。
      *
+     * @param tenantId 租户标识
      * @param docId 文档 ID
      * @return 切片列表
      */
@@ -137,29 +138,31 @@ public interface DocumentChunkMapper {
                    COALESCE(p.content, c.metadata->>'parentContent') AS parent_content,
                    c.created_at
             FROM retrieval.document_chunk c
-            LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id
-            WHERE c.doc_id = #{docId}
+            LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id AND p.tenant_id = c.tenant_id AND p.doc_id = c.doc_id
+            WHERE c.tenant_id = #{tenantId} AND c.doc_id = #{docId}
               AND COALESCE(c.chunk_type, 'STANDARD') <> 'PARENT'
             ORDER BY c.chunk_index ASC
             LIMIT 500
             """)
-    List<Map<String, Object>> selectChunksByDocId(@Param("docId") UUID docId);
+    List<Map<String, Object>> selectChunksByDocId(@Param("tenantId") String tenantId, @Param("docId") UUID docId);
 
     /**
      * 按知识库 ID 删除全部关联切片。
      *
+     * @param tenantId 租户标识
      * @param kbId 知识库 ID
      */
-    @Delete("DELETE FROM retrieval.document_chunk WHERE kb_id = #{kbId}")
-    void deleteByKbId(@Param("kbId") UUID kbId);
+    @Delete("DELETE FROM retrieval.document_chunk WHERE tenant_id = #{tenantId} AND kb_id = #{kbId}")
+    void deleteByKbId(@Param("tenantId") String tenantId, @Param("kbId") UUID kbId);
 
     /**
      * 按文档 ID 删除全部关联切片。
      *
+     * @param tenantId 租户标识
      * @param docId 文档 ID
      */
-    @Delete("DELETE FROM retrieval.document_chunk WHERE doc_id = #{docId}")
-    void deleteByDocId(@Param("docId") UUID docId);
+    @Delete("DELETE FROM retrieval.document_chunk WHERE tenant_id = #{tenantId} AND doc_id = #{docId}")
+    void deleteByDocId(@Param("tenantId") String tenantId, @Param("docId") UUID docId);
 
     /**
      * 写入文档切片（统一支持标准切片、父切片、子切片与多语言分词全文索引）。
@@ -209,7 +212,7 @@ public interface DocumentChunkMapper {
                    </choose>
             FROM retrieval.document_chunk c
             JOIN retrieval.document_file d ON c.doc_id = d.id
-            LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id
+            LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id AND p.tenant_id = c.tenant_id AND p.doc_id = c.doc_id
             WHERE c.tenant_id = #{tenantId}
               AND d.tenant_id = #{tenantId}
               AND COALESCE(c.chunk_type, 'STANDARD') &lt;&gt; 'PARENT'
@@ -266,7 +269,7 @@ public interface DocumentChunkMapper {
             <choose>
                 <when test="tsQueryExpr != null and tsQueryExpr != ''">
                     WITH rough AS MATERIALIZED (
-                        SELECT c.id, c.doc_id, d.file_name, c.chunk_index, c.content, c.index_content,
+                        SELECT c.id, c.tenant_id, c.doc_id, d.file_name, c.chunk_index, c.content, c.index_content,
                                c.chunk_type, c.metadata, c.parent_chunk_id, c.content_tsv,
                                ts_rank(c.content_tsv, to_tsquery('simple', #{tsQueryExpr}), 32) AS rough_rank
                         FROM retrieval.document_chunk c
@@ -309,7 +312,7 @@ public interface DocumentChunkMapper {
                              + word_similarity(#{rawQuery}, COALESCE(c.index_content, c.content))
                            ) AS kw_score
                     FROM rough c
-                    LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id
+                    LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id AND p.tenant_id = c.tenant_id AND p.doc_id = c.doc_id
                     ORDER BY kw_score DESC
                     LIMIT #{candidateLimit}
                 </when>
@@ -325,7 +328,7 @@ public interface DocumentChunkMapper {
                            word_similarity(#{rawQuery}, COALESCE(c.index_content, c.content)) AS kw_score
                     FROM retrieval.document_chunk c
                     JOIN retrieval.document_file d ON c.doc_id = d.id
-                    LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id
+                    LEFT JOIN retrieval.document_chunk p ON c.parent_chunk_id = p.id AND p.tenant_id = c.tenant_id AND p.doc_id = c.doc_id
                     WHERE c.tenant_id = #{tenantId}
                       AND d.tenant_id = #{tenantId}
                       AND COALESCE(c.chunk_type, 'STANDARD') &lt;&gt; 'PARENT'

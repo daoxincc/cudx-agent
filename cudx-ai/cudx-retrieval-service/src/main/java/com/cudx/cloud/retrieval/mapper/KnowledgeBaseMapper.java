@@ -27,8 +27,8 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
                    kb.ingestion_config::text AS ingestion_config,
                    kb.retrieval_config::text AS retrieval_config,
                    kb.created_at, kb.updated_at,
-                   (SELECT COUNT(*) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS doc_count,
-                   (SELECT COALESCE(SUM(d.chunk_count), 0) FROM retrieval.document_file d WHERE d.kb_id = kb.id) AS total_chunks
+                   (SELECT COUNT(*) FROM retrieval.document_file d WHERE d.kb_id = kb.id AND d.tenant_id = kb.tenant_id) AS doc_count,
+                   (SELECT COALESCE(SUM(d.chunk_count), 0) FROM retrieval.document_file d WHERE d.kb_id = kb.id AND d.tenant_id = kb.tenant_id) AS total_chunks
             FROM retrieval.knowledge_base kb
             WHERE kb.tenant_id = #{tenantId}
             ORDER BY kb.created_at DESC
