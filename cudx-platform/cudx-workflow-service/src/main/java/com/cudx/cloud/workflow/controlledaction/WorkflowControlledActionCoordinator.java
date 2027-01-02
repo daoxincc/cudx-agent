@@ -324,11 +324,7 @@ public class WorkflowControlledActionCoordinator {
         }
 
         // 在事务外查询外部真实结果，避免持行锁阻塞数据库长连接
-        ExternalResultQueryPort.QueryResult queryResult = resultQueryPort.queryResult(snapshot);
-        if (queryResult == null) {
-            queryResult = ExternalResultQueryPort.QueryResult.unknown("外部结果核对返回空响应");
-        }
-        ExternalResultQueryPort.QueryResult finalQueryResult = queryResult;
+        ExternalResultQueryPort.QueryResult finalQueryResult = validateExternalResult(resultQueryPort.queryResult(snapshot));
         return runInNewTx(() -> {
             // P0-2：先锁实例再锁动作，与 terminateInstance 严格同序，消除外部核对确认拒绝续跑时的并发死锁
             if (snapshot.getInstanceId() != null) {
@@ -362,11 +358,41 @@ public class WorkflowControlledActionCoordinator {
         // P0-2：先锁实例再锁动作，消除回调拒绝续跑与流程终止的并发死锁
         WfControlledActionEntity action = lockInstanceAndActionForUpdate(actionId);
         ControlledActionStatus current = responseSupport.parseStatus(action.getStatus());
-        if (current.isTerminal()) {
-            log.info("忽略已处于终态的受控动作 {} 晚到回调（status={}）", actionId, current);
+        ExternalResultQueryPort.QueryResult result = validateExternalResult(callbackResult);
+        // 转人工后只接受有明确结论的回调，旧受理通知和未知结果不能重启自动查证。
+        boolean definitive = result.outcome() == ExternalResultQueryPort.Outcome.CONFIRMED_EFFECTIVE
+                || result.outcome() == ExternalResultQueryPort.Outcome.CONFIRMED_REJECTED;
+        if (!awaitsExternalResult(current) && !(current == ControlledActionStatus.RESULT_UNKNOWN && definitive)) {
             return current;
         }
-        return applyExternalOutcomeLocked(action, callbackResult, "callback");
+        return applyExternalOutcomeLocked(action, result, "callback");
+    }
+
+    /**
+     * 判断动作是否已进入执行阶段且仍在等待外部结果。
+     *
+     * @param status 当前动作状态
+     * @return 是否可自动查证
+     */
+    private boolean awaitsExternalResult(ControlledActionStatus status) {
+        return status == ControlledActionStatus.EXECUTING || status == ControlledActionStatus.ACCEPTED;
+    }
+
+    /**
+     * 统一校验查证与回调证据，缺少真实回执时不得确认生效。
+     *
+     * @param result 外部返回的核对结论
+     * @return 可用于状态流转的核对结论
+     */
+    private ExternalResultQueryPort.QueryResult validateExternalResult(ExternalResultQueryPort.QueryResult result) {
+        if (result == null || result.outcome() == null) {
+            return ExternalResultQueryPort.QueryResult.unknown("外部结果核对返回空响应");
+        }
+        if (result.outcome() == ExternalResultQueryPort.Outcome.CONFIRMED_EFFECTIVE
+                && (result.externalReceiptId() == null || result.externalReceiptId().isBlank())) {
+            return ExternalResultQueryPort.QueryResult.unknown("外部结果缺少生效回执号");
+        }
+        return result;
     }
 
     /**
@@ -480,7 +506,7 @@ public class WorkflowControlledActionCoordinator {
      * @return 应跳过恢复返回 {@code true}
      */
     private boolean shouldSkipExternalRecovery(ControlledActionStatus status, WfControlledActionEntity action) {
-        if (status.isTerminal() || status == ControlledActionStatus.RESULT_UNKNOWN) {
+        if (!awaitsExternalResult(status)) {
             return true;
         }
         return status == ControlledActionStatus.EXECUTING
@@ -504,9 +530,7 @@ public class WorkflowControlledActionCoordinator {
         OffsetDateTime now = OffsetDateTime.now();
         switch (result.outcome()) {
             case CONFIRMED_EFFECTIVE -> {
-                String receiptId = result.externalReceiptId() != null && !result.externalReceiptId().isBlank()
-                        ? result.externalReceiptId().trim()
-                        : "EXT-" + action.getId();
+                String receiptId = result.externalReceiptId().trim();
                 confirmEffectiveAndEnqueueOutbox(action, ControlledActionStatus.CONFIRMED, receiptId,
                         result.message() != null ? result.message() : "外部核对确认生效");
                 return ControlledActionStatus.CONFIRMED;

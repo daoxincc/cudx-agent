@@ -5,7 +5,8 @@
  * - 暗色模式（html.dark）：深海曜石蓝分层表面 + 青蓝微光边框 + 护眼对比度
  * ========================================================================= */
 
-:root {
+/* 使用 html:root（特异性 0,1,1）而非裸 :root（0,1,0），确保彻底免疫任意懒加载 chunk / 第三方库（如 vue-element-plus-x、Element Plus 按需样式）后注入的 :root { --el-color-primary: #409eff } 覆盖 */
+html:root {
   color-scheme: light;
 
   /* 字体栈（中文优先微软雅黑 / 苹方，英文随系统，代码与 ID 使用等宽字体） */
@@ -137,7 +138,8 @@
     linear-gradient(145deg, #f0f8ff 0%, #f7fbff 50%, #edf4ff 100%);
 }
 
-html.dark {
+/* 使用 html.dark:root（特异性 0,2,1），同时高于 html:root（0,1,1）与 Element Plus dark/css-vars.css 的 html.dark（0,1,1） */
+html.dark:root {
   color-scheme: dark;
 
   /* 品牌主色带（暗色下保持通透光感） */
@@ -381,7 +383,7 @@ html.dark .vue-flow__minimap {
   --el-button-active-text-color: var(--cudx-danger-on-fill);
 }
 
-.el-table {
+html .el-table {
   --el-table-header-bg-color: #f6faff;
   --el-table-row-hover-bg-color: #eef6ff;
   --el-table-current-row-bg-color: #eaf3ff;
@@ -395,9 +397,9 @@ html.dark .el-table {
   --el-table-border-color: #16243a;
 }
 
-.el-input,
-.el-textarea,
-.el-select {
+html .el-input,
+html .el-textarea,
+html .el-select {
   --el-input-bg-color: var(--el-fill-color-blank);
   --el-input-focus-border-color: var(--cudx-focus-ring);
   --el-select-input-focus-border-color: var(--cudx-focus-ring);
@@ -421,16 +423,16 @@ html.dark .el-table {
   --el-tag-border-color: var(--cudx-danger-border);
 }
 
-.el-dialog {
+html .el-dialog {
   --el-dialog-bg-color: var(--el-bg-color-overlay);
   --el-dialog-border-radius: var(--cudx-radius-dialog);
 }
 
-.el-drawer {
+html .el-drawer {
   --el-drawer-bg-color: var(--el-bg-color-overlay);
 }
 
-.el-message-box {
+html .el-message-box {
   --el-messagebox-title-color: var(--el-text-color-primary);
   --el-messagebox-content-color: var(--el-text-color-regular);
   border-radius: var(--cudx-radius-dialog);

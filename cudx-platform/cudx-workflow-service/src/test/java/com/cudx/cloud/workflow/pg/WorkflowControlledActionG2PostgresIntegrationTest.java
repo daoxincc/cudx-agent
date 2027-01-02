@@ -709,6 +709,64 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instanceMapper.selectById(instId).getStatus());
     }
 
+    /** 缺少回执的查证和回调都不能回写，合法回执晚到后只生成一次回写事件。 */
+    @Test
+    void requireRealReceiptBeforeEnqueuingWriteback() throws Exception {
+        UUID definition = insertPublishedSimpleFlow("""
+                {"nodes":[{"id":"start","type":"START"},{"id":"act1","type":"HTTP"}],
+                 "edges":[{"source":"start","target":"act1"}]}
+                """);
+        UUID instance = insertWaitingActionInstance(definition, "act1", false);
+        UUID execution = insertNodeExecution(instance, "act1", "WAITING_ACTION");
+        UUID action = insertApprovedAction(instance, execution, Map.of("orderId", "SO-RECEIPT"));
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = 'ACCEPTED' WHERE id = ?", action);
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                workflowEngine, mock(ControlledActionExecutionGuard.class),
+                snapshot -> ExternalResultQueryPort.QueryResult.confirmedEffective(null, "无回执"), objectMapper);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        assertEquals(ControlledActionStatus.ACCEPTED, coordinator.recoverByExternalVerification(action, "worker"));
+        assertEquals(ControlledActionStatus.ACCEPTED, tx.execute(status -> coordinator.handleExternalCallback(
+                action, ExternalResultQueryPort.QueryResult.confirmedEffective("  ", "空回执"))));
+        assertEquals(0L, outboxMapper.selectCount(null));
+        assertEquals(ControlledActionStatus.RESULT_UNKNOWN, coordinator.recoverByExternalVerification(action, "worker"));
+        ExternalResultQueryPort.QueryResult confirmed = ExternalResultQueryPort.QueryResult.confirmedEffective(
+                "ERP-REAL", "外部确认");
+        assertEquals(ControlledActionStatus.CONFIRMED, tx.execute(status -> coordinator.handleExternalCallback(action, confirmed)));
+        assertEquals(ControlledActionStatus.CONFIRMED, tx.execute(status -> coordinator.handleExternalCallback(action, confirmed)));
+        assertEquals(1L, outboxMapper.selectCount(null));
+    }
+
+    /** 验证尚未发起外部执行的动作不接受提前回调，也不允许查证推进状态。 */
+    @ParameterizedTest
+    @EnumSource(value = ControlledActionStatus.class, names = {"PENDING_APPROVAL", "APPROVED"})
+    void earlyExternalResultsCannotBypassExecution(ControlledActionStatus initial) throws Exception {
+        UUID definition = insertPublishedSimpleFlow("""
+                {"nodes":[{"id":"start","type":"START"},{"id":"act1","type":"HTTP"}],
+                 "edges":[{"source":"start","target":"act1"}]}
+                """);
+        UUID instance = insertWaitingActionInstance(definition, "act1", false);
+        UUID execution = insertNodeExecution(instance, "act1", "WAITING_ACTION");
+        UUID action = insertApprovedAction(instance, execution, Map.of("orderId", "SO-EARLY"));
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = ? WHERE id = ?", initial.name(), action);
+        AtomicInteger queries = new AtomicInteger();
+        ExternalResultQueryPort.QueryResult early = ExternalResultQueryPort.QueryResult.confirmedEffective(
+                "ERP-EARLY", "提前到达的结果");
+        WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
+                actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
+                workflowEngine, mock(ControlledActionExecutionGuard.class), snapshot -> {
+                    queries.incrementAndGet();
+                    return early;
+                }, objectMapper);
+
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        assertEquals(initial, tx.execute(status -> coordinator.handleExternalCallback(action, early)));
+        assertEquals(initial, coordinator.recoverByExternalVerification(action, "worker"));
+        assertEquals(0, queries.get());
+        assertEquals(initial.name(), actionMapper.selectById(action).getStatus());
+        assertEquals(0L, outboxMapper.selectCount(null));
+    }
+
     @Test
     @DisplayName("G2-3: 连续 UNKNOWN(404) 转 RESULT_UNKNOWN 停重试 -> 人工对账裁决 + 晚到回调单调终态保护 + 并行等待保留")
     void unknownEscalatesToManualReconcile_monotonicTerminalAndParallelWaitingPreserved() throws Exception {
@@ -740,6 +798,12 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals(ControlledActionStatus.ACCEPTED, coordinator.recoverByExternalVerification(actionId, "w1"));
         assertEquals(ControlledActionStatus.RESULT_UNKNOWN, coordinator.recoverByExternalVerification(actionId, "w1"));
         assertNotNull(actionMapper.selectById(actionId).getReconcileAssignee());
+
+        // 人工对账期间，乱序到达的旧受理通知不能重新开启自动查证。
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        assertEquals(ControlledActionStatus.RESULT_UNKNOWN, tx.execute(status -> coordinator.handleExternalCallback(
+                actionId, ExternalResultQueryPort.QueryResult.acceptedPending("晚到的受理通知"))));
+        assertEquals(ControlledActionStatus.RESULT_UNKNOWN.name(), actionMapper.selectById(actionId).getStatus());
 
         // 2. 指定对账人（reconcile-admin）人工对账裁决 CONFIRMED_EFFECTIVE -> 落库 RECONCILED_CONFIRMED
         WfControlledActionEntity reconciled = coordinator.reconcileAction(
