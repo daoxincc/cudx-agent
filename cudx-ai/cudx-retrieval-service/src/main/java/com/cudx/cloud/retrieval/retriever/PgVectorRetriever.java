@@ -191,19 +191,15 @@ public class PgVectorRetriever implements Retriever {
             EmbeddingClient.QueryEmbeddingResult embedRes = embeddingClient.embedQueryWithDimension(
                     ctx.query(), group.embeddingModelId(), user.tenantId());
             long embedMs = System.currentTimeMillis() - t0;
-            if (embedRes == null || embedRes.vectorLiteral() == null) {
+            if (embedRes == null || embedRes.vectorLiteral() == null
+                    || embedRes.dimension() == null || embedRes.dimension() <= 0) {
                 return new GroupSearchOutcome(List.of(), embedMs, 0L);
             }
 
-            // 若查询向量维度与标准局部 HNSW 索引维度匹配，传入维度走局部索引加速
-            Integer queryDim = embedRes.dimension();
-            Integer indexDim = (queryDim != null && RagConstants.INDEXED_VECTOR_DIMENSIONS.contains(queryDim))
-                    ? queryDim
-                    : null;
-
+            // 通用距离计算也要求维度相同，索引选择由映射器负责。
             long t1 = System.currentTimeMillis();
             List<Map<String, Object>> rows = chunkMapper.searchByVector(new DocumentChunkMapper.VectorSearchParam(
-                    user.tenantId(), user.userId(), embedRes.vectorLiteral(), indexDim,
+                    user.tenantId(), user.userId(), embedRes.vectorLiteral(), embedRes.dimension(),
                     group.kbIds(), group.docIds(), group.sessionId(), ctx.candidateLimit()
             ));
             long vectorMs = System.currentTimeMillis() - t1;

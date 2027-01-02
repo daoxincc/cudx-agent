@@ -5,6 +5,10 @@ import com.cudx.cloud.common.security.DataScopeType;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
+import com.cudx.cloud.retrieval.client.EmbeddingClient;
+import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
+import com.cudx.cloud.retrieval.model.RetrievalContext;
+import com.cudx.cloud.retrieval.retriever.PgVectorRetriever;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
@@ -48,6 +52,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.awaitility.Awaitility.await;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -301,6 +308,44 @@ class RetrievalPostgresIntegrationTest {
     }
 
     /** 模拟两个任务读取同一快照后依次完成，以及任务执行期间切换模型。 */
+    /** 非索引维度也必须过滤异维切片，否则距离计算会导致整个模型分组丢失。 */
+    @Test
+    void vectorSearchExcludesIncompatibleDimensions() {
+        assumeTrue(Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')", Boolean.class)));
+        jdbcTemplate.execute("CREATE EXTENSION IF NOT EXISTS vector");
+        jdbcTemplate.execute("ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS embedding vector");
+        UUID kbId = insertKb(TENANT_A, "mixed", "{}", "{}");
+        UUID docId = UuidV7Util.nextId();
+        UUID hit = UuidV7Util.nextId();
+        jdbcTemplate.update("""
+                INSERT INTO retrieval.document_file (id, tenant_id, kb_id, file_name)
+                VALUES (?, ?, ?, 'mixed.txt')
+                """, docId, TENANT_A, kbId);
+        jdbcTemplate.update("""
+                INSERT INTO retrieval.document_chunk
+                    (id, tenant_id, kb_id, doc_id, chunk_index, content, embedding_dim, embedding)
+                VALUES (?, ?, ?, ?, 0, 'old', 2, '[1,0]'), (?, ?, ?, ?, 1, 'current', 3, '[1,0,0]')
+                """, UuidV7Util.nextId(), TENANT_A, kbId, docId, hit, TENANT_A, kbId, docId);
+        var client = mock(EmbeddingClient.class);
+        when(client.embedQueryWithDimension("query", null, TENANT_A))
+                .thenReturn(new EmbeddingClient.QueryEmbeddingResult("[1,0,0]", 3));
+        var user = new UserContext("u-owner", "owner", TENANT_A, Set.of(), Set.of(), false,
+                null, null, DataScopeType.SELF, Set.of());
+        var ctx = new RetrievalContext(user, "query", List.of(kbId), List.of(), null,
+                Map.of(kbId, knowledgeBaseMapper.selectById(kbId)), KbRetrievalConfig.defaults(),
+                5, 10, false, null, null);
+        var retriever = new PgVectorRetriever(client, chunkMapper);
+        try {
+            var chunks = retriever.retrieve(ctx).chunks();
+            assertEquals(1, chunks.size());
+            assertEquals(hit.toString(), chunks.getFirst().getChunkId());
+            assertEquals(1.0, chunks.getFirst().getVectorScore(), 1e-6);
+        } finally {
+            retriever.shutdown();
+        }
+    }
+
     @Test
     void dimensionBackfillRejectsStaleSnapshots() {
         UUID kbId = insertKb(TENANT_A, "维度回填", "{}", "{}");

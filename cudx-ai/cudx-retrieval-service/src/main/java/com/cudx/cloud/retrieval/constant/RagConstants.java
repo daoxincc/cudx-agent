@@ -1,6 +1,5 @@
 package com.cudx.cloud.retrieval.constant;
 
-import java.util.Set;
 
 /**
  * RAG 文档解析、切片与混合检索核心常量定义。
@@ -119,8 +118,6 @@ public final class RagConstants {
     public static final long MODEL_CONFIG_CACHE_TTL_MS = 60_000L;
     /** 精排/向量服务解析失败后的短暂负缓存时间（毫秒） */
     public static final long MODEL_CONFIG_FAIL_CACHE_TTL_MS = 15_000L;
-    /** 已建立数据库 HNSW 局部表达式索引的标准向量维度集合 */
-    public static final Set<Integer> INDEXED_VECTOR_DIMENSIONS = Set.of(768, 1024, 1536);
 
     /** 默认召回器通道标识：向量语义召回 */
     public static final String CHANNEL_VECTOR = "VECTOR";

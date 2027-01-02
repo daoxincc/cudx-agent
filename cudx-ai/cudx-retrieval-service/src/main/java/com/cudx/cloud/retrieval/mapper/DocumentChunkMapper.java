@@ -59,7 +59,7 @@ public interface DocumentChunkMapper {
      * @param tenantId       租户标识
      * @param userId         当前用户 ID（用于隔离会话临时附件）
      * @param queryVec       查询向量字面量
-     * @param embeddingDim   限定检索的向量维度（命中 768/1024/1536 局部 HNSW 索引；为空时通用匹配）
+     * @param embeddingDim   限定检索的向量维度（命中 768/1024/1536 局部 HNSW 索引，其余维度通用匹配）
      * @param kbIds          已授权知识库 ID 过滤列表
      * @param docIds         已授权文档 ID 过滤列表
      * @param sessionId      会话 ID 过滤条件
@@ -235,9 +235,7 @@ public interface DocumentChunkMapper {
                 </trim>
               )
               AND c.embedding IS NOT NULL
-              <if test="embeddingDim != null">
-                  AND c.embedding_dim = #{embeddingDim}
-              </if>
+              AND c.embedding_dim = #{embeddingDim}
             <choose>
                 <when test="embeddingDim == 768">
                     ORDER BY (c.embedding::vector(768)) &lt;=&gt; CAST(#{queryVec} AS vector(768)) ASC
