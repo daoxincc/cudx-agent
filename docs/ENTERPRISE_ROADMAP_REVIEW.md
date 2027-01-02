@@ -8,9 +8,9 @@
 
 | 路线图条目 | 仓库现状 | 建议调整 |
 | --- | --- | --- |
-| [工作流契约迁移](ENTERPRISE_ROADMAP.md#L13) | [工作流 POM](../cudx-platform/cudx-workflow-service/pom.xml#L32) 已直接依赖平台工作流 API，[AI 节点](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/AiAgentNodeExecutor.java#L64) 已使用共享契约 | 将“迁移”改为依赖树和契约兼容性持续验证 |
-| [受控写入与回退](ENTERPRISE_ROADMAP.md#L77) | 已有 [G2 受控动作集成测试](../cudx-platform/cudx-workflow-service/src/test/java/com/cudx/cloud/workflow/pg/WorkflowControlledActionG2PostgresIntegrationTest.java#L583) 和 [G3 发布门禁集成测试](../cudx-ai/cudx-platform-admin/src/test/java/com/cudx/cloud/admin/pg/ReleaseBundleGateG3PostgresIntegrationTest.java#L190) | 区分代码已实现、集成测试已通过、目标系统已联调、业务已验收四种状态。测试文件存在只证明有覆盖设计 |
-| [评测数据模型](ENTERPRISE_ROADMAP.md#L122) | [初始化脚本](../deploy/postgres/init.sql#L226) 已有发布评测运行表 `platform_admin.eval_run` | 先明确通用实验与发布证据如何关联，保留历史门禁记录的可验证性，避免重复建表 |
+| [工作流契约迁移](ENTERPRISE_ROADMAP.md#L8) | [工作流 POM](../cudx-platform/cudx-workflow-service/pom.xml#L32) 已直接依赖平台工作流 API，[AI 节点](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/engine/executor/AiAgentNodeExecutor.java#L64) 已使用共享契约 | 将“迁移”改为依赖树和契约兼容性持续验证 |
+| [受控写入与回退](ENTERPRISE_ROADMAP.md#L70) | 已有 [G2 受控动作集成测试](../cudx-platform/cudx-workflow-service/src/test/java/com/cudx/cloud/workflow/pg/WorkflowControlledActionG2PostgresIntegrationTest.java#L583) 和 [G3 发布门禁集成测试](../cudx-ai/cudx-platform-admin/src/test/java/com/cudx/cloud/admin/pg/ReleaseBundleGateG3PostgresIntegrationTest.java#L190) | 区分代码已实现、集成测试已通过、目标系统已联调、业务已验收四种状态。测试文件存在只证明有覆盖设计 |
+| [评测数据模型](ENTERPRISE_ROADMAP.md#L157) | [初始化脚本](../deploy/postgres/init.sql#L226) 已有发布评测运行表 `platform_admin.eval_run` | 先明确通用实验与发布证据如何关联，保留历史门禁记录的可验证性，避免重复建表 |
 
 ## 二、生产写入前必须回答的四个问题
 
@@ -18,7 +18,7 @@
 
 ### 1. 两次合法申请先后生效，旧回执晚到时谁代表当前状态？
 
-[原方案](ENTERPRISE_ROADMAP.md#L83) 已区分请求与业务对象，也要求处理乱序回调。需要进一步区分同一动作重投和同一单据的不同动作。[执行前校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/controlledaction/SystemAuthPreExecutionVerifier.java#L362) 默认将版本比较交给外部系统。[本地回写](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/controlledaction/WorkflowBusinessWritebackHandler.java#L85) 使用动作携带的版本，[单据更新 SQL](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/mapper/WfBizDocumentStatusMapper.java#L31) 按租户、对象类型和对象 ID 覆盖当前行。
+[受控写入方案](ENTERPRISE_ROADMAP.md#L84) 已区分请求与业务对象，也要求处理乱序回调。需要进一步区分同一动作重投和同一单据的不同动作。[执行前校验](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/controlledaction/SystemAuthPreExecutionVerifier.java#L362) 默认将版本比较交给外部系统。[本地回写](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/controlledaction/WorkflowBusinessWritebackHandler.java#L85) 使用动作携带的版本，[单据更新 SQL](../cudx-platform/cudx-workflow-service/src/main/java/com/cudx/cloud/workflow/mapper/WfBizDocumentStatusMapper.java#L31) 按租户、对象类型和对象 ID 覆盖当前行。
 
 **已复现**　在隔离的 PostgreSQL 18 中使用[原表及唯一索引](../deploy/postgres/init.sql#L4630)与上述 Mapper SQL，仅将参数替换为测试值。相同租户、订单 42、不同动作 ID，先写 B 再补写 A。
 
@@ -45,7 +45,7 @@
 
 ### 3. 失败样本如何变成可信的发布依据？
 
-[Trace 导出](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/service/impl/AgentTraceQueryServiceImpl.java#L242) 会将实际输出、调用工具和检索来源放入参考与期望字段，错误样本也采用这一映射。直接接上[一键回流](ENTERPRISE_ROADMAP.md#L125)可能将错误行为固化为标准答案。[当前门禁](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/ReleaseBundleGateService.java#L475) 已按总体、托管集及节点分别计算通过率。
+[Trace 导出](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/service/impl/AgentTraceQueryServiceImpl.java#L242) 会将实际输出、调用工具和检索来源放入参考与期望字段，错误样本也采用这一映射。直接跳过[回流审核](ENTERPRISE_ROADMAP.md#L160)可能将错误行为固化为标准答案。[当前门禁](../cudx-ai/cudx-platform-admin/src/main/java/com/cudx/cloud/admin/service/impl/ReleaseBundleGateService.java#L475) 已按总体、托管集及节点分别计算通过率。
 
 - 将回流定义为生成待审草稿。原始观察与期望分开，先脱敏，业务负责人独立确认正确动作、禁止动作和参数，审核后冻结数据集与断言版本。明确原始数据保留期、导出权限及删除后的样本处置。
 - 越权、未审批写入、错单、关键参数错误、重复生效任一出现即阻断发布。一般质量项使用通过率。必测项缺失、超时或执行中断均不能算通过。用大量普通成功样本加一条关键失败验证门禁。
@@ -64,12 +64,12 @@
 
 | 模块 | 建议的首个可交付范围 | 必测边界 |
 | --- | --- | --- |
-| [3 · MCP](ENTERPRISE_ROADMAP.md#L150) | 从一个只读 HTTP 工具开始。发现、准入、授权分离，凭据按租户与主体隔离。工具参数、权限或副作用变化需重新审核 | 工具列表刷新不能自动扩大授权。撤权后旧连接失效。资源与提示内容按外部输入处理。写工具复用首期动作契约 |
-| [4 · AI Gateway](ENTERPRISE_ROADMAP.md#L173) | 保留首 Token 和动作状态切换条件。分别定义对话、向量化、重排的降级规则，明确检索服务调用方向 | [向量检索](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/mapper/DocumentChunkMapper.java#L242)需区分同维度不同向量空间及同 ID 模型换版。按模型修订和预处理版本隔离缓存与索引，重建完成前回到关键词检索或明确拒绝。重排失败保留原候选顺序 |
-| [5 · 安全与沙箱](ENTERPRISE_ROADMAP.md#L195) | 试点先落实可验证身份、最小授权、撤权与数据范围。开放高风险工具前完成强隔离 | 流式敏感信息跨片段仍须在发送前拦截。容器复用无上次租户数据，隔离不可用时拒绝高风险执行 |
-| [6 · 成本](ENTERPRISE_ROADMAP.md#L221) | 在[现有配额检查](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/security/TokenQuotaGuard.java#L44)上明确软预警和硬上限。硬上限需预占、结算及差额释放，固定价格、币种和账期时区 | 并发争抢最后一份额度只能一次获准。重试与切换按实际尝试记费，迟到或重复用量只结一次，未知费用待核对 |
-| [7 · 多 Agent](ENTERPRISE_ROADMAP.md#L238) | 先对比单 Agent 与现有工作流。确认收益后再引入委派。子任务仅获得必要权限与数据，共享父任务预算、时限和最大深度 | [检查点](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/mapper/GraphCheckpointMapper.java#L21)明确租户、执行代次和并发控制。恢复时只允许一个执行者接管，父任务取消后旧消息不能继续写入 |
-| [8 · 开放与晋级](ENTERPRISE_ROADMAP.md#L260) | 提前实现环境隔离、不可变制品与目标环境凭据绑定。开放阶段先定义兼容接口子集、应用与最终用户的授权交集、异步操作 ID | 审批等待时断开连接，重连能查原任务，重复提交不重复执行。回调可验签、去重、重投和人工补发。跨环境晋级不复制密钥 |
+| [3 · MCP](ENTERPRISE_ROADMAP.md#L185) | 从一个只读 HTTP 工具开始。发现、准入、授权分离，凭据按租户与主体隔离。工具参数、权限或副作用变化需重新审核 | 工具列表刷新不能自动扩大授权。撤权后旧连接失效。资源与提示内容按外部输入处理。写工具复用首期动作契约 |
+| [4 · AI Gateway](ENTERPRISE_ROADMAP.md#L210) | 保留首 Token 和动作状态切换条件。分别定义对话、向量化、重排的降级规则，明确检索服务调用方向 | [向量检索](../cudx-ai/cudx-retrieval-service/src/main/java/com/cudx/cloud/retrieval/mapper/DocumentChunkMapper.java#L242)需区分同维度不同向量空间及同 ID 模型换版。按模型修订和预处理版本隔离缓存与索引，重建完成前回到关键词检索或明确拒绝。重排失败保留原候选顺序 |
+| [5 · 安全与沙箱](ENTERPRISE_ROADMAP.md#L237) | 试点先落实可验证身份、最小授权、撤权与数据范围。开放高风险工具前完成强隔离 | 流式敏感信息跨片段仍须在发送前拦截。容器复用无上次租户数据，隔离不可用时拒绝高风险执行 |
+| [6 · 成本](ENTERPRISE_ROADMAP.md#L266) | 在[现有配额检查](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/security/TokenQuotaGuard.java#L44)上明确软预警和硬上限。硬上限需预占、结算及差额释放，固定价格、币种和账期时区 | 并发争抢最后一份额度只能一次获准。重试与切换按实际尝试记费，迟到或重复用量只结一次，未知费用待核对 |
+| [7 · 多 Agent](ENTERPRISE_ROADMAP.md#L288) | 先对比单 Agent 与现有工作流。确认收益后再引入委派。子任务仅获得必要权限与数据，共享父任务预算、时限和最大深度 | [检查点](../cudx-ai/cudx-agent-runtime/src/main/java/com/cudx/cloud/runtime/mapper/GraphCheckpointMapper.java#L21)明确租户、执行代次和并发控制。恢复时只允许一个执行者接管，父任务取消后旧消息不能继续写入 |
+| [8 · 开放与晋级](ENTERPRISE_ROADMAP.md#L312) | 提前实现环境隔离、不可变制品与目标环境凭据绑定。开放阶段先定义兼容接口子集、应用与最终用户的授权交集、异步操作 ID | 审批等待时断开连接，重连能查原任务，重复提交不重复执行。回调可验签、去重、重投和人工补发。跨环境晋级不复制密钥 |
 
 ## 四、建议调整依赖与放量标准
 
