@@ -1,6 +1,7 @@
 package com.cudx.cloud.retrieval.client;
 
 import com.cudx.cloud.api.admin.client.PlatformAdminClient;
+import com.cudx.cloud.retrieval.constant.RagConstants;
 import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
@@ -19,6 +20,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -58,6 +60,14 @@ class EmbeddingAndRerankClientTest {
         server.createContext("/v1/rerank", ex -> writeJson(ex, 200,
                 "{\"results\":[{\"index\":0,\"relevance_score\":0.88},{\"index\":1,\"relevance_score\":0.44}]}"));
         server.createContext("/fail", ex -> writeJson(ex, 500, "{\"error\":\"boom\"}"));
+        server.createContext("/mixed/api/embed", ex -> writeJson(ex, 200,
+                "{\"embeddings\":[[1,2],[3],[4,\"5\"],[6,null],[7,8]]}"));
+        server.createContext("/drift/api/embed", ex -> {
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            writeJson(ex, 200, body.contains("last") ? "{\"embeddings\":[[3,4,5]]}" : "{\"embeddings\":[[1,2]]}");
+        });
+        server.createContext("/invalid/v1/embeddings", ex -> writeJson(ex, 200,
+                "{\"data\":[{\"index\":8,\"embedding\":[1]},{\"index\":0,\"embedding\":[2,3]}]}"));
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
     }
@@ -76,6 +86,40 @@ class EmbeddingAndRerankClientTest {
         try (OutputStream os = ex.getResponseBody()) {
             os.write(bytes);
         }
+    }
+
+    /** 数值不合法或维度不一致的切片应保留空位，后续向量不能错位。 */
+    @Test
+    void invalidVectorsRemainUnembedded() {
+        EmbeddingClient client = new EmbeddingClient(platformAdminClient, baseUrl + "/mixed", "model");
+        var result = client.embedBatchWithDimension(List.of("a", "b", "c", "d", "e"), null, "t1");
+        assertEquals(2, result.dimension());
+        assertEquals(java.util.Arrays.asList("[1,2]", null, null, null, "[7,8]"), result.vectors());
+    }
+
+    /** 同一文档跨批次时不能以首批维度标记后续不同长度的向量。 */
+    @Test
+    void rejectDimensionDriftAcrossBatches() {
+        EmbeddingClient client = new EmbeddingClient(platformAdminClient, baseUrl + "/drift", "model");
+        List<String> inputs = new java.util.ArrayList<>(Collections.nCopies(RagConstants.EMBEDDING_BATCH_SIZE, "a"));
+        inputs.add("last");
+        var result = client.embedBatchWithDimension(inputs, null, "t1");
+        assertEquals(2, result.dimension());
+        assertEquals("[1,2]", result.vectors().getFirst());
+        assertNull(result.vectors().getLast());
+    }
+
+    /** 越界响应不得占用整批的维度判定。 */
+    @Test
+    void ignoreDimensionFromUnknownInput() {
+        EmbeddingClient client = new EmbeddingClient(platformAdminClient, baseUrl, "model");
+        UUID id = UUID.randomUUID();
+        when(platformAdminClient.getRuntimeConfig(id, "t1")).thenReturn(R.ok(
+                runtimeCfg(id, ModelProviderType.OPENAI_COMPATIBLE, ModelType.EMBEDDING,
+                        baseUrl + "/invalid", "test", "model")));
+        var result = client.embedBatchWithDimension(List.of("a"), id, "t1");
+        assertEquals(2, result.dimension());
+        assertEquals(List.of("[2,3]"), result.vectors());
     }
 
     @Test

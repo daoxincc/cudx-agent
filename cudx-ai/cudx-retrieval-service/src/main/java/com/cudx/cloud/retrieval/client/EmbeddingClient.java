@@ -183,15 +183,19 @@ public class EmbeddingClient {
                             : t))
                     .toList();
             try {
-                BatchEmbeddingResult batchRes = runtimeConfig != null
+                List<?> batchVectors = runtimeConfig != null
                         ? invokeDynamicEmbedding(runtimeConfig, batchInputs)
                         : invokeOllamaEmbedding(fallbackOllamaBaseUrl, fallbackEmbeddingModel, batchInputs);
-                if (detectedDim == null && batchRes.dimension() != null) {
-                    detectedDim = batchRes.dimension();
-                }
-                List<String> batchVectors = batchRes.vectors();
+                // 全文档共享维度，只接受有对应输入且能表示为有限浮点数的向量。
                 for (int i = 0; i < Math.min(batchVectors.size(), batchInputs.size()); i++) {
-                    results.set(start + i, batchVectors.get(i));
+                    if (!(batchVectors.get(i) instanceof List<?> vector) || vector.isEmpty()
+                            || (detectedDim != null && vector.size() != detectedDim)
+                            || vector.stream().anyMatch(v -> !(v instanceof Number n) || !Float.isFinite(n.floatValue()))) {
+                        log.warn("忽略数值或维度异常的向量，输入序号为 {}", start + i);
+                        continue;
+                    }
+                    detectedDim = vector.size();
+                    results.set(start + i, toVectorLiteral(vector));
                 }
             } catch (Exception ex) {
                 String modelLabel = runtimeConfig != null ? runtimeConfig.modelName() : fallbackEmbeddingModel;
@@ -240,9 +244,9 @@ public class EmbeddingClient {
      *
      * @param cfg         生效的模型运行时配置
      * @param batchInputs 当前批次的待向量化文本列表
-     * @return 批量向量化结果（含向量字面量列表与维度）
+     * @return 按输入位置排列的原始向量列表
      */
-    private BatchEmbeddingResult invokeDynamicEmbedding(ModelRuntimeConfig cfg, List<String> batchInputs) {
+    private List<?> invokeDynamicEmbedding(ModelRuntimeConfig cfg, List<String> batchInputs) {
         String baseUrl = cfg.baseUrl() != null ? cfg.baseUrl().trim() : "";
         UrlSafetyValidator.validateControlledEndpointUrl(baseUrl);
         String normalized = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
@@ -261,9 +265,9 @@ public class EmbeddingClient {
      * @param baseUrl     TEI 服务基础地址
      * @param apiKey      鉴权密钥（可为空）
      * @param batchInputs 当前批次的待向量化文本列表
-     * @return 批量向量化结果（含向量字面量列表与维度）
+     * @return 按输入位置排列的原始向量列表
      */
-    private BatchEmbeddingResult invokeTeiEmbedding(String baseUrl, String apiKey, List<String> batchInputs) {
+    private List<?> invokeTeiEmbedding(String baseUrl, String apiKey, List<String> batchInputs) {
         String endpoint = baseUrl.endsWith("/embed") ? baseUrl : baseUrl + "/embed";
         RestClient.RequestBodySpec req = restClient.post().uri(endpoint);
         if (apiKey != null && !apiKey.isBlank()) {
@@ -272,19 +276,7 @@ public class EmbeddingClient {
         List<?> resp = req.body(Map.of("inputs", batchInputs, "truncate", true))
                 .retrieve()
                 .body(List.class);
-        List<String> out = new ArrayList<>(Collections.nCopies(batchInputs.size(), null));
-        Integer dim = null;
-        if (resp != null) {
-            for (int i = 0; i < Math.min(resp.size(), batchInputs.size()); i++) {
-                if (resp.get(i) instanceof List<?> vec && !vec.isEmpty()) {
-                    if (dim == null) {
-                        dim = vec.size();
-                    }
-                    out.set(i, toVectorLiteral(vec));
-                }
-            }
-        }
-        return new BatchEmbeddingResult(out, dim);
+        return resp != null ? resp : List.of();
     }
 
     /**
@@ -293,29 +285,17 @@ public class EmbeddingClient {
      * @param baseUrl     Ollama 服务基础地址
      * @param modelName   向量模型名称
      * @param batchInputs 当前批次的待向量化文本列表
-     * @return 批量向量化结果（含向量字面量列表与维度）
+     * @return 按输入位置排列的原始向量列表
      */
     @SuppressWarnings("unchecked")
-    private BatchEmbeddingResult invokeOllamaEmbedding(String baseUrl, String modelName, List<String> batchInputs) {
+    private List<?> invokeOllamaEmbedding(String baseUrl, String modelName, List<String> batchInputs) {
         Map<String, Object> body = Map.of("model", modelName, "input", batchInputs);
         Map<String, Object> resp = restClient.post()
                 .uri(baseUrl + "/api/embed")
                 .body(body)
                 .retrieve()
                 .body(Map.class);
-        List<String> out = new ArrayList<>(Collections.nCopies(batchInputs.size(), null));
-        Integer dim = null;
-        if (resp != null && resp.get("embeddings") instanceof List<?> embeddings) {
-            for (int i = 0; i < Math.min(embeddings.size(), batchInputs.size()); i++) {
-                if (embeddings.get(i) instanceof List<?> vec && !vec.isEmpty()) {
-                    if (dim == null) {
-                        dim = vec.size();
-                    }
-                    out.set(i, toVectorLiteral(vec));
-                }
-            }
-        }
-        return new BatchEmbeddingResult(out, dim);
+        return resp != null && resp.get("embeddings") instanceof List<?> vectors ? vectors : List.of();
     }
 
     /**
@@ -325,10 +305,10 @@ public class EmbeddingClient {
      * @param apiKey      鉴权密钥（可为空）
      * @param modelName   向量模型名称
      * @param batchInputs 当前批次的待向量化文本列表
-     * @return 批量向量化结果（含向量字面量列表与维度）
+     * @return 按输入位置排列的原始向量列表
      */
     @SuppressWarnings("unchecked")
-    private BatchEmbeddingResult invokeOpenAiEmbedding(String baseUrl, String apiKey, String modelName, List<String> batchInputs) {
+    private List<?> invokeOpenAiEmbedding(String baseUrl, String apiKey, String modelName, List<String> batchInputs) {
         String endpoint = baseUrl.endsWith("/v1") ? baseUrl + "/embeddings" : baseUrl + "/v1/embeddings";
         RestClient.RequestBodySpec req = restClient.post().uri(endpoint);
         if (apiKey != null && !apiKey.isBlank()) {
@@ -337,22 +317,19 @@ public class EmbeddingClient {
         Map<String, Object> resp = req.body(Map.of("model", modelName, "input", batchInputs))
                 .retrieve()
                 .body(Map.class);
-        List<String> out = new ArrayList<>(Collections.nCopies(batchInputs.size(), null));
-        Integer dim = null;
+        List<List<?>> out = new ArrayList<>(Collections.nCopies(batchInputs.size(), null));
         if (resp != null && resp.get("data") instanceof List<?> dataList) {
             for (int i = 0; i < dataList.size(); i++) {
                 if (dataList.get(i) instanceof Map<?, ?> item && item.get("embedding") instanceof List<?> vec && !vec.isEmpty()) {
-                    if (dim == null) {
-                        dim = vec.size();
-                    }
-                    int idx = item.get("index") instanceof Number n ? n.intValue() : i;
-                    if (idx >= 0 && idx < out.size()) {
-                        out.set(idx, toVectorLiteral(vec));
+                    Object index = item.containsKey("index") ? item.get("index") : i;
+                    if (index instanceof Number n && n.doubleValue() == n.intValue()
+                            && n.intValue() >= 0 && n.intValue() < out.size()) {
+                        out.set(n.intValue(), vec);
                     }
                 }
             }
         }
-        return new BatchEmbeddingResult(out, dim);
+        return out;
     }
 
     /**
