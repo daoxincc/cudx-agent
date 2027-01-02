@@ -51,6 +51,42 @@ class SseDisconnectAndReconnectTest {
     @Mock
     private AgentRunMapper agentRunMapper;
 
+    /** 验证本机结束后仍按租户与用户校验回放权限。 */
+    @Test
+    void completedReplayRetainsOwnership() {
+        AgentRunCoordinator coordinator = completedRun();
+        for (UserContext other : List.of(user("u-2", "tenant-a", false),
+                user("u-1", "tenant-b", false), user("admin", "tenant-b", true))) {
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> coordinator.reconnectStream("finished", 0L, other)).getCode());
+        }
+        assertNotNull(coordinator.reconnectStream("finished", 0L, user("u-1", "tenant-a", false)));
+        assertNotNull(coordinator.reconnectStream("finished", 0L, user("admin", "tenant-a", true)));
+    }
+
+    /** 验证迟到回调不能追加到已结束的事件序列。 */
+    @Test
+    void lateEventCannotChangeCompletedReplay() {
+        AgentRunCoordinator coordinator = completedRun();
+        coordinator.publishEvent("finished", "text_delta", Map.of("delta", "迟到内容"));
+        assertEquals(List.of("done"), coordinator.readEventsAfter("finished", 0L).stream()
+                .map(AgentRunCoordinator.BufferedSseEvent::event).toList());
+    }
+
+    /**
+     * 创建已结束的单机运行任务。
+     *
+     * @return 保留终态回放的协调器
+     */
+    private AgentRunCoordinator completedRun() {
+        AgentRunCoordinator coordinator = AgentRunCoordinator.localOnly(objectMapper);
+        coordinator.startRun(new AgentRunCoordinator.StartRunCommand(
+                "finished", "tenant-a", "u-1", UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null));
+        coordinator.publishEvent("finished", "done", Map.of());
+        coordinator.completeRun("finished", AgentRunStatus.DONE, null);
+        return coordinator;
+    }
+
     @Test
     @DisplayName("客户端 SSE 断线（IOException）仅摘除失效发射器，不中止后台运行任务且后续事件继续缓冲")
     void publishEvent_detachesBrokenEmitterWithoutCancellingRun() throws Exception {
@@ -154,7 +190,7 @@ class SseDisconnectAndReconnectTest {
     }
 
     @Test
-    @DisplayName("Redis 写入与读取异常时自动降级本地事件缓冲，保障 SSE 断线重连不丢事件")
+    @DisplayName("共享缓冲写入异常时保留本地事件缓冲，保障 SSE 断线重连不丢事件")
     void publishAndReadEvents_fallsBackToLocalBufferWhenRedisFails() {
         when(redisTemplate.opsForList()).thenThrow(new RuntimeException("Redis timeout"));
         AgentRunCoordinator coordinator = new AgentRunCoordinator(
@@ -168,6 +204,7 @@ class SseDisconnectAndReconnectTest {
             coordinator.publishEvent("run-fallback-1", "text_delta", Map.of("idx", count.incrementAndGet()));
         }
 
+        coordinator.completeRun("run-fallback-1", AgentRunStatus.DONE, null);
         List<AgentRunCoordinator.BufferedSseEvent> replayed = coordinator.readEventsAfter("run-fallback-1", 2L);
         assertEquals(3, replayed.size());
         assertEquals(3L, replayed.get(0).seq());

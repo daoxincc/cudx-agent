@@ -264,7 +264,6 @@ public class AgentRunCoordinator {
                 ? new OrderedRedisBufferWriter(cmd.runId(), redisTemplate, objectMapper)
                 : null;
         LocalRunState state = new LocalRunState(cmd, writer);
-        eventBufferSupport.registerLocalBuffer(cmd.runId(), state.orderedLocalBuffer);
         if (cmd.initialEmitter() != null) {
             attachEmitter(state, cmd.initialEmitter(), List.of());
         }
@@ -339,12 +338,14 @@ public class AgentRunCoordinator {
     public void publishEvent(String runId, String event, Object data) {
         LocalRunState state = localRuns.get(runId);
         if (state == null) {
-            BufferedSseEvent record = new BufferedSseEvent(System.currentTimeMillis(), event, data);
-            eventBufferSupport.appendEventToBuffer(runId, record);
+            // 仅运行所属节点分配序号，忽略释放后的迟到回调。
             return;
         }
         List<OrderedEmitterRelay> relaysToPump;
         synchronized (state.eventLock) {
+            if (state.terminal.get()) {
+                return;
+            }
             // 在串行锁内分配单调递增序号，保证本机缓冲、Redis 缓冲与多连接订阅者看到的事件顺序完全一致
             long seq = state.eventSeq.incrementAndGet();
             BufferedSseEvent record = new BufferedSseEvent(seq, event, data);
@@ -403,8 +404,9 @@ public class AgentRunCoordinator {
             }
         }
         persistenceSupport.markTerminalStatus(runId, finalStatus, errorMessage);
-        localRuns.remove(runId);
         if (state != null) {
+            eventBufferSupport.cacheCompleted(state);
+            localRuns.remove(runId, state);
             releaseSessionLock(state.tenantId, state.sessionId, runId);
             state.relays.clear();
         }
@@ -495,9 +497,13 @@ public class AgentRunCoordinator {
             }
             assertRunOwnership(requester, entity.getTenantId(), entity.getUserId());
             isStillRunning = AgentRunStatus.RUNNING.name().equals(entity.getStatus());
-        } else if (!eventBufferSupport.hasLocalBuffer(runId)) {
-            // 对话运行任务不存在或已过期
-            throw BusinessException.of(RuntimeErrorCode.RUN_NOT_FOUND_OR_EXPIRED);
+        } else {
+            AgentRunEventBufferSupport.LocalReplay replay = eventBufferSupport.completedReplay(runId);
+            if (replay == null) {
+                // 对话运行任务不存在或已过期
+                throw BusinessException.of(RuntimeErrorCode.RUN_NOT_FOUND_OR_EXPIRED);
+            }
+            assertRunOwnership(requester, replay.tenantId(), replay.userId());
         }
 
         SseEmitter emitter = new SseEmitter(AgentRunEventBufferSupport.SSE_TIMEOUT_MS);
@@ -560,6 +566,12 @@ public class AgentRunCoordinator {
      * @return 待补发事件列表
      */
     public List<BufferedSseEvent> readEventsAfter(String runId, long lastEventId) {
+        LocalRunState local = localRuns.get(runId);
+        if (local != null) {
+            synchronized (local.eventLock) {
+                return local.orderedLocalBuffer.stream().filter(event -> event.seq() > lastEventId).toList();
+            }
+        }
         return eventBufferSupport.readEventsAfter(runId, lastEventId);
     }
 

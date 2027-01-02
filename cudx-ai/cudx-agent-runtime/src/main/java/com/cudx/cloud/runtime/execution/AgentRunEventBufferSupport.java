@@ -4,6 +4,8 @@ import com.cudx.cloud.runtime.entity.AgentRunEntity;
 import com.cudx.cloud.runtime.enums.AgentRunStatus;
 import com.cudx.cloud.runtime.enums.AgentSseEventType;
 import com.cudx.cloud.runtime.mapper.AgentRunMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -15,8 +17,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -41,8 +41,21 @@ final class AgentRunEventBufferSupport {
     private final AgentRunMapper agentRunMapper;
     private final ObjectMapper objectMapper;
 
-    /** 无 Redis 降级时的本地事件缓冲（用于单元测试与单机无 Redis 模式）。 */
-    private final Map<String, List<AgentRunCoordinator.BufferedSseEvent>> localEventBuffers = new ConcurrentHashMap<>();
+    /** 仅缓存结束任务，活跃任务的缓冲由协调器管理。 */
+    private final Cache<String, LocalReplay> completedBuffers = Caffeine.newBuilder()
+            .maximumSize(256)
+            .expireAfterWrite(EVENT_BUFFER_TTL)
+            .build();
+
+    /**
+     * 将归属与事件作为同一条缓存记录，确保同步淘汰。
+     *
+     * @param tenantId 租户标识
+     * @param userId 用户标识
+     * @param events 已冻结的事件序列
+     */
+    record LocalReplay(String tenantId, String userId, List<AgentRunCoordinator.BufferedSseEvent> events) {
+    }
 
     /**
      * 构造事件缓冲与跨实例追赶协作者。
@@ -62,51 +75,23 @@ final class AgentRunEventBufferSupport {
     }
 
     /**
-     * 注册本机活跃运行任务对应的本地有序事件缓冲列表。
+     * 保存终态任务的有序事件，供单机重连使用。
      *
-     * @param runId  运行 ID
-     * @param buffer 本机有序事件缓冲列表
+     * @param state 已停止发布的运行状态
      */
-    void registerLocalBuffer(String runId, List<AgentRunCoordinator.BufferedSseEvent> buffer) {
-        localEventBuffers.put(runId, buffer);
+    void cacheCompleted(LocalRunState state) {
+        completedBuffers.put(state.runId, new LocalReplay(state.tenantId, state.userId,
+                List.copyOf(state.orderedLocalBuffer)));
     }
 
     /**
-     * 判断本地事件缓冲中是否存在指定运行任务的记录。
+     * 查找终态回放记录。
      *
-     * @param runId 运行 ID
-     * @return 存在本地缓冲记录返回 {@code true}
+     * @param runId 运行标识
+     * @return 归属及事件，已淘汰时为空
      */
-    boolean hasLocalBuffer(String runId) {
-        return localEventBuffers.containsKey(runId);
-    }
-
-    /**
-     * 将单条 SSE 事件追加至共享缓冲（优先写入 Redis 列表并裁剪保留窗口，不可用时降级写入本机内存缓冲）。
-     *
-     * @param runId  运行 ID
-     * @param record 待缓冲的 SSE 事件
-     */
-    void appendEventToBuffer(String runId, AgentRunCoordinator.BufferedSseEvent record) {
-        if (redisTemplate != null) {
-            try {
-                String key = eventBufferKey(runId);
-                String json = objectMapper.writeValueAsString(record);
-                redisTemplate.opsForList().rightPush(key, json);
-                redisTemplate.opsForList().trim(key, -MAX_BUFFERED_EVENTS, -1);
-                redisTemplate.expire(key, EVENT_BUFFER_TTL);
-                return;
-            } catch (Exception ex) {
-                log.debug("写入 Redis SSE 事件缓冲失败，降级使用本地缓冲: runId={}, reason={}",
-                        runId, ex.getMessage());
-            }
-        }
-        List<AgentRunCoordinator.BufferedSseEvent> list = localEventBuffers.computeIfAbsent(
-                runId, k -> new CopyOnWriteArrayList<>());
-        if (list.size() >= MAX_BUFFERED_EVENTS) {
-            list.remove(0);
-        }
-        list.add(record);
+    LocalReplay completedReplay(String runId) {
+        return completedBuffers.getIfPresent(runId);
     }
 
     /**
@@ -116,6 +101,10 @@ final class AgentRunEventBufferSupport {
      * @return 缓冲的事件列表
      */
     List<AgentRunCoordinator.BufferedSseEvent> readAllBufferedEvents(String runId) {
+        LocalReplay replay = completedReplay(runId);
+        if (replay != null) {
+            return replay.events();
+        }
         List<AgentRunCoordinator.BufferedSseEvent> result = new ArrayList<>();
         if (redisTemplate != null) {
             try {
@@ -130,11 +119,7 @@ final class AgentRunEventBufferSupport {
                 log.debug("从 Redis 读取 SSE 事件缓冲失败: runId={}, reason={}", runId, ex.getMessage());
             }
         }
-        List<AgentRunCoordinator.BufferedSseEvent> localList = localEventBuffers.get(runId);
-        if (localList != null) {
-            result.addAll(localList);
-        }
-        return result;
+        return List.of();
     }
 
     /**
