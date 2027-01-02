@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -55,6 +56,18 @@ class SseDisconnectAndReconnectTest {
 
     @Mock
     private AgentRunMapper agentRunMapper;
+
+    /** 状态查询异常时关闭本次连接，保留客户端按原游标续传的机会。 */
+    @Test
+    void remoteStatusFailureClosesStreamWithoutTerminalEvent() throws IOException {
+        when(agentRunMapper.selectById("status-failure")).thenThrow(new IllegalStateException("查询失败"));
+        SseEmitter emitter = mock(SseEmitter.class);
+        new AgentRunEventBufferSupport(null, agentRunMapper, objectMapper)
+                .replayOrFollowRemote("status-failure", 7L, true, emitter);
+
+        verify(emitter, timeout(3000)).complete();
+        verify(emitter, never()).send(any(SseEmitter.SseEventBuilder.class));
+    }
 
     /**
      * 验证初次回放、后续轮询和结束前补拉都能识别序号缺口。

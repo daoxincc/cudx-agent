@@ -282,7 +282,14 @@ final class AgentRunEventBufferSupport {
                     return;
                 }
                 if (batch.isEmpty() && agentRunMapper != null) {
-                    AgentRunEntity current = agentRunMapper.selectById(runId);
+                    AgentRunEntity current;
+                    try {
+                        current = agentRunMapper.selectById(runId);
+                    } catch (RuntimeException ex) {
+                        // 保留原游标，由客户端在未收到终态的连接关闭后继续重连。
+                        log.warn("查询远端运行状态失败，结束本次追流，运行标识为 {}", runId, ex);
+                        break;
+                    }
                     if (current == null || !AgentRunStatus.RUNNING.name().equals(current.getStatus())) {
                         // 终态前再补拉一次防止最后一条事件在状态更新前刚写入缓冲
                         boolean sawTailTerminal = false;
