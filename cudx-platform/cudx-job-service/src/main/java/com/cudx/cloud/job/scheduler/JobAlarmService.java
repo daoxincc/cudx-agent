@@ -8,7 +8,6 @@ import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.api.notify.enums.NoticeCategory;
 import com.cudx.cloud.api.notify.enums.NoticeChannel;
 import com.cudx.cloud.api.notify.enums.NoticeLevel;
-import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import com.cudx.cloud.job.enums.JobExecutorType;
@@ -55,7 +54,7 @@ public class JobAlarmService {
      * @param reason   失败或超时说明
      */
     public void sendFailureAlarm(JobInfoEntity job, JobLogEntity jobLog, String reason) {
-        if (job == null || jobLog == null || !StringUtils.hasText(job.getAlarmUserIds())) {
+        if (jobLog == null || !jobLog.belongsTo(job) || !StringUtils.hasText(job.getAlarmUserIds())) {
             return;
         }
         NoticeSender sender = noticeSenderProvider.getIfAvailable();
@@ -106,7 +105,7 @@ public class JobAlarmService {
         );
         try {
             sender.send(new NoticeSendCommand(
-                    StringUtils.hasText(job.getTenantId()) ? job.getTenantId() : TenantConstants.DEFAULT_TENANT,
+                    job.getTenantId(),
                     job.getOrgId(),
                     eventId,
                     NoticeCategory.AUDIT_ALERT,

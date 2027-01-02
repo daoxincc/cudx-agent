@@ -441,6 +441,22 @@ class JobSchedulerPostgresIntegrationTest {
         assertEquals(TEST_TENANT + "_other", logMapper.selectById(other).getTenantId());
     }
 
+    /** 误关联的失败日志可以完成状态流转，但不得使用其他租户的任务配置重试或告警。 */
+    @Test
+    void callbackDoesNotUseAnotherTenantsJob() {
+        UUID jobId = insertJob("callback_scope", JobStatusConstants.STATUS_RUNNING, OffsetDateTime.now().plusHours(1));
+        UUID logId = insertOldLog(jobId, TEST_TENANT + "_other", JobHandleStatus.RUNNING);
+        try {
+            logs.handleCallback(new JobCallbackRequest(logId, JobHandleStatus.FAILED,
+                    "执行失败", null, OffsetDateTime.now(), null));
+            assertEquals(JobHandleStatus.FAILED.name(), logMapper.selectById(logId).getHandleStatus());
+            verifyNoInteractions(alarm, scheduler);
+        } finally {
+            jdbcTemplate.update("DELETE FROM job_center.job_log WHERE id = ? AND tenant_id = ?",
+                    logId, TEST_TENANT + "_other");
+        }
+    }
+
     /** 截止时间早于数据库能存储的最早时间时，保留全部历史日志。 */
     @Test
     @Transactional(rollbackFor = Exception.class)

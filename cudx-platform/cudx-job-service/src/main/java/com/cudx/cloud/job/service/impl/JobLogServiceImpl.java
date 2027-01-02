@@ -170,7 +170,7 @@ public class JobLogServiceImpl implements JobLogService {
         if (JobHandleStatus.FAILED.name().equals(logEntity.getHandleStatus())
                 || JobHandleStatus.TIMEOUT.name().equals(logEntity.getHandleStatus())) {
             JobInfoEntity job = jobInfoMapper.selectById(logEntity.getJobId());
-            if (job == null) {
+            if (!logEntity.belongsTo(job)) {
                 return;
             }
             int maxRetry = job.getRetryCount() != null ? job.getRetryCount() : 0;

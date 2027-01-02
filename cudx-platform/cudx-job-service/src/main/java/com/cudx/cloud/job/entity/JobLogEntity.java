@@ -2,11 +2,8 @@ package com.cudx.cloud.job.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.FieldFill;
-import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -96,4 +93,15 @@ public class JobLogEntity {
     /** 创建时间 */
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
+
+    /**
+     * 判断任务定义是否属于本条执行记录，防止误关联触发跨租户重试或通知。
+     *
+     * @param job 当前任务定义
+     * @return 任务标识与租户均有效且一致时返回真
+     */
+    public boolean belongsTo(JobInfoEntity job) {
+        return job != null && jobId != null && jobId.equals(job.getId())
+                && tenantId != null && !tenantId.isBlank() && tenantId.equals(job.getTenantId());
+    }
 }

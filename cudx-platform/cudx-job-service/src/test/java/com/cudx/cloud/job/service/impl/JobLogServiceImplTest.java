@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.job.dto.JobCallbackRequest;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.api.job.enums.JobHandleStatus;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.exception.BusinessException;
@@ -133,6 +134,28 @@ class JobLogServiceImplTest {
         verify(jobLogMapper, never()).update(any(LambdaUpdateWrapper.class));
     }
 
+    /** 日志与任务版本相同也不能跨租户创建重试计划。 */
+    @Test
+    void mismatchedTenantPreventsRetry() {
+        var job = new JobInfoEntity();
+        job.setId(UuidV7Util.nextId());
+        job.setTenantId("tenant-a");
+        job.setScheduleVersion(1);
+        job.setRetryCount(1);
+        var entry = new JobLogEntity();
+        entry.setId(UuidV7Util.nextId());
+        entry.setJobId(job.getId());
+        entry.setTenantId("tenant-b");
+        entry.setScheduleVersion(1);
+        entry.setHandleStatus(JobHandleStatus.RUNNING.name());
+        when(jobLogMapper.selectById(entry.getId())).thenReturn(entry);
+        when(jobLogMapper.update(any(LambdaUpdateWrapper.class))).thenReturn(1);
+        when(jobInfoMapper.selectById(job.getId())).thenReturn(job);
+        service.handleCallback(new JobCallbackRequest(entry.getId(), JobHandleStatus.FAILED,
+                "执行失败", null, OffsetDateTime.now(), null));
+        org.mockito.Mockito.verifyNoInteractions(schedulerEngine, alarmService);
+    }
+
     @Test
     void handleCallback_schedulesRetryWhenFailedAndAttemptsRemain() {
         UUID logId = UUID.randomUUID();
@@ -146,6 +169,8 @@ class JobLogServiceImplTest {
 
         JobInfoEntity job = new JobInfoEntity();
         job.setId(jobId);
+        job.setTenantId("tenant-a");
+        logEntity.setTenantId(job.getTenantId());
         job.setRetryCount(3);
         job.setScheduleVersion(1);
         logEntity.setScheduleVersion(1);
@@ -175,6 +200,8 @@ class JobLogServiceImplTest {
 
         JobInfoEntity job = new JobInfoEntity();
         job.setId(jobId);
+        job.setTenantId("tenant-a");
+        logEntity.setTenantId(job.getTenantId());
         job.setRetryCount(2);
 
         when(jobLogMapper.selectById(logId)).thenReturn(logEntity);

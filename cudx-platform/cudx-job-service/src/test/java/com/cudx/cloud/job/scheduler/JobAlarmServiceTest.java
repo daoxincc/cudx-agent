@@ -5,6 +5,7 @@ import com.cudx.cloud.job.enums.JobTriggerStatus;
 import com.cudx.cloud.api.notify.NoticeSender;
 import com.cudx.cloud.api.notify.dto.NoticeSendCommand;
 import com.cudx.cloud.common.constant.TenantConstants;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.job.entity.JobInfoEntity;
 import com.cudx.cloud.job.entity.JobLogEntity;
 import org.junit.jupiter.api.Test;
@@ -43,7 +44,9 @@ class JobAlarmServiceTest {
     void sendFailureAlarm_skipsWhenMissingInputsOrSender() {
         JobAlarmService service = new JobAlarmService(noticeSenderProvider);
         JobInfoEntity job = new JobInfoEntity();
-        JobLogEntity logEntity = new JobLogEntity();
+        job.setId(UuidV7Util.nextId());
+        job.setTenantId(TenantConstants.DEFAULT_TENANT);
+        JobLogEntity logEntity = executionFor(job);
 
         service.sendFailureAlarm(null, logEntity, "err");
         service.sendFailureAlarm(job, null, "err");
@@ -69,12 +72,13 @@ class JobAlarmServiceTest {
         UUID logId = UUID.randomUUID();
         JobInfoEntity job = new JobInfoEntity();
         job.setId(jobId);
+        job.setTenantId(TenantConstants.DEFAULT_TENANT);
         job.setJobCode("dailySync");
         job.setJobName("每日数据同步");
         job.setHandlerName("dailySyncHandler");
         job.setAlarmUserIds(" user-1 , user-2, user-1 ");
 
-        JobLogEntity logEntity = new JobLogEntity();
+        JobLogEntity logEntity = executionFor(job);
         logEntity.setId(logId);
         logEntity.setHandleStatus(JobHandleStatus.TIMEOUT.name());
         logEntity.setTraceId("trace-123");
@@ -108,7 +112,7 @@ class JobAlarmServiceTest {
         job.setHandlerName("cleanHandler");
         job.setAlarmUserIds("admin-1");
 
-        JobLogEntity logEntity = new JobLogEntity();
+        JobLogEntity logEntity = executionFor(job);
         logEntity.setId(UUID.randomUUID());
         logEntity.setHandleStatus(JobHandleStatus.FAILED.name());
 
@@ -122,11 +126,12 @@ class JobAlarmServiceTest {
         JobAlarmService service = new JobAlarmService(noticeSenderProvider);
         JobInfoEntity job = new JobInfoEntity();
         job.setId(UUID.randomUUID());
+        job.setTenantId(TenantConstants.DEFAULT_TENANT);
         job.setAlarmUserIds("user-1");
         job.setExecutorType("HTTP");
         job.setServiceName("staleService");
         job.setHandlerName("https://example.test/hook?key=private");
-        JobLogEntity entry = new JobLogEntity();
+        JobLogEntity entry = executionFor(job);
         entry.setId(UUID.randomUUID());
         entry.setTriggerStatus(JobTriggerStatus.UNKNOWN.name());
         entry.setHandleStatus(JobHandleStatus.WAITING.name());
@@ -150,10 +155,11 @@ class JobAlarmServiceTest {
         when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
         JobInfoEntity job = new JobInfoEntity();
         job.setId(UUID.randomUUID());
+        job.setTenantId(TenantConstants.DEFAULT_TENANT);
         job.setJobName("😀".repeat(128));
         job.setJobCode("A".repeat(100));
         job.setAlarmUserIds("user-1");
-        JobLogEntity entry = new JobLogEntity();
+        JobLogEntity entry = executionFor(job);
         entry.setId(UUID.randomUUID());
         new JobAlarmService(noticeSenderProvider).sendFailureAlarm(job, entry, "失败");
 
@@ -171,6 +177,7 @@ class JobAlarmServiceTest {
         when(noticeSenderProvider.getIfAvailable()).thenReturn(noticeSender);
         JobInfoEntity job = new JobInfoEntity();
         job.setId(UUID.randomUUID());
+        job.setTenantId(TenantConstants.DEFAULT_TENANT);
         job.setJobName("新版同步");
         job.setJobCode("newSync");
         job.setScheduleVersion(2);
@@ -178,7 +185,7 @@ class JobAlarmServiceTest {
         job.setHandlerName("newHandler");
         job.setAlarmUserIds("user-1");
 
-        JobLogEntity entry = new JobLogEntity();
+        JobLogEntity entry = executionFor(job);
         entry.setId(UUID.randomUUID());
         entry.setJobName("旧版同步");
         entry.setJobCode("oldSync");
@@ -195,5 +202,35 @@ class JobAlarmServiceTest {
         assertFalse(command.content().contains("newService"));
         assertFalse(command.content().contains("newHandler"));
         assertFalse(command.content().contains("example.test"));
+    }
+
+    /** 巡检告警同样必须核对租户和任务归属。 */
+    @Test
+    void rejectUnrelatedExecution() {
+        var service = new JobAlarmService(noticeSenderProvider);
+        var job = new JobInfoEntity();
+        job.setId(UuidV7Util.nextId());
+        job.setTenantId("tenant-a");
+        job.setAlarmUserIds("user-1");
+        var entry = executionFor(job);
+        entry.setTenantId("tenant-b");
+        service.sendFailureAlarm(job, entry, "执行失败");
+        entry.setTenantId(job.getTenantId());
+        entry.setJobId(UuidV7Util.nextId());
+        service.sendFailureAlarm(job, entry, "执行失败");
+        verify(noticeSenderProvider, never()).getIfAvailable();
+    }
+
+    /**
+     * 构建具有完整归属信息的执行记录。
+     *
+     * @param job 任务定义
+     * @return 同租户的关联记录
+     */
+    private JobLogEntity executionFor(JobInfoEntity job) {
+        var entry = new JobLogEntity();
+        entry.setJobId(job.getId());
+        entry.setTenantId(job.getTenantId());
+        return entry;
     }
 }
