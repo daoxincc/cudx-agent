@@ -146,7 +146,12 @@ public class SecretCryptoService {
         for (Map.Entry<String, Object> entry : incoming.entrySet()) {
             String key = entry.getKey();
             Object val = entry.getValue();
-            if (SECRET_KEYS.contains(key) && MASK_PLACEHOLDER.equals(val) && existing != null && existing.containsKey(key)) {
+            if (SECRET_KEYS.contains(key) && MASK_PLACEHOLDER.equals(val)) {
+                if (existing == null || existing.get(key) == null || existing.get(key).toString().isBlank()
+                        || MASK_PLACEHOLDER.equals(existing.get(key))) {
+                    // 当前连接配置无法沿用原凭据，请重新填写鉴权凭据
+                    throw BusinessException.of(IntegrationErrorCode.SECRET_REENTRY_REQUIRED);
+                }
                 merged.put(key, existing.get(key));
             } else {
                 merged.put(key, val);

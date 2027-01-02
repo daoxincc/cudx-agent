@@ -18,6 +18,7 @@ public enum IntegrationErrorCode implements ErrorCode {
     SYSTEM_RATE_LIMITED(429, "integration.guard.rate_limited", "外部系统「{0}」调用频率超出上限（{1} 次/分钟），请稍后重试"),
     REST_PATH_INVALID(400, "integration.rest.path_invalid", "接口路径不允许覆盖目标主机地址或包含非法路径字符"),
     REST_TARGET_HOST_MISMATCH(400, "integration.rest.target_host_mismatch", "最终请求目标与外部系统基础地址不一致，已拒绝执行"),
+    SECRET_REENTRY_REQUIRED(400, "integration.secret.reentry_required", "当前连接配置无法沿用原凭据，请重新填写鉴权凭据"),
     SECRET_ENCRYPT_FAILED(500, "integration.secret.encrypt_failed", "鉴权凭证加密失败"),
     SYSTEM_CODE_EXISTS(400, "integration.system.code_exists", "外部系统编码已存在：{0}"),
     SYSTEM_CODE_OCCUPIED(400, "integration.system.code_occupied", "外部系统编码已被其他记录占用：{0}"),

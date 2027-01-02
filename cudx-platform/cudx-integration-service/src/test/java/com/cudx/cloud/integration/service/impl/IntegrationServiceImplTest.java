@@ -153,7 +153,7 @@ class IntegrationServiceImplTest {
         when(systemMapper.selectCount(any())).thenReturn(0L);
         when(endpointMapper.selectCount(any())).thenReturn(0L);
         IntegrationSystemSaveRequest selfUpdateReq = new IntegrationSystemSaveRequest(
-                "erp", "ERP Self Updated", "http://127.0.0.1:8080/api", "REST", "API_KEY",
+                "erp", "ERP Self Updated", "http://127.0.0.1:8080", "REST", "API_KEY",
                 Map.of("keyName", "X-API-Key", "apiKey", SecretCryptoService.MASK_PLACEHOLDER),
                 10_000, "desc", "ENABLED");
         IntegrationSystemVO selfUpdated = service.updateSystem(selfUser, s1.getId(), selfUpdateReq);
@@ -164,6 +164,56 @@ class IntegrationServiceImplTest {
         BusinessException selfDenied = assertThrows(BusinessException.class,
                 () -> service.deleteSystem(selfUser, otherInSameOrg.getId()));
         assertEquals(403, selfDenied.getCode());
+    }
+
+    /** 变更目标后只能使用新提交的密钥，不能将占位符恢复为旧环境凭据。 */
+    @Test
+    void changingTargetRequiresFreshCredentials() {
+        UUID id = UUID.randomUUID();
+        IntSystemEntity stored = buildSystem(id, "erp", orgA, "admin");
+        when(systemMapper.selectOne(any())).thenReturn(stored);
+        String target = "http://127.0.0.1:8080/sit";
+        IntegrationSystemSaveRequest masked = new IntegrationSystemSaveRequest(
+                "erp", "ERP", target, "REST", "API_KEY",
+                Map.of("apiKey", SecretCryptoService.MASK_PLACEHOLDER), 5000, "", "ENABLED");
+        BusinessException denied = assertThrows(BusinessException.class, () -> service.updateSystem(adminUser, id, masked));
+        assertEquals("integration.secret.reentry_required", denied.getMessageCode());
+        assertEquals("http://127.0.0.1:8080", stored.getBaseUrl());
+        BusinessException createDenied = assertThrows(BusinessException.class, () -> service.createSystem(adminUser, masked));
+        assertEquals("integration.secret.reentry_required", createDenied.getMessageCode());
+
+        IntegrationSystemSaveRequest fresh = new IntegrationSystemSaveRequest(
+                "erp", "ERP", target, "REST", "API_KEY", Map.of("apiKey", "new-key"), 5000, "", "ENABLED");
+        service.updateSystem(adminUser, id, fresh);
+        assertEquals(target, stored.getBaseUrl());
+        assertEquals("new-key", cryptoService.decryptConfig(stored.getAuthConfigEnc()).get("apiKey"));
+    }
+
+    /** 即使业务地址不变，也不能将旧客户端密钥带到新的令牌地址。 */
+    @Test
+    void changingTokenUrlRequiresFreshSecret() {
+        UUID id = UUID.randomUUID();
+        IntSystemEntity stored = buildSystem(id, "erp", orgA, "admin");
+        stored.setAuthType("OAUTH2_CLIENT");
+        String tokenUrl = "http://127.0.0.1:8080/token";
+        stored.setAuthConfigEnc(cryptoService.encryptConfig(Map.of(
+                "tokenUrl", tokenUrl, "clientId", "original", "clientSecret", "old-secret")));
+        when(systemMapper.selectOne(any())).thenReturn(stored);
+        for (String[] target : List.of(new String[]{"http://127.0.0.1:8081/token", "original"},
+                new String[]{tokenUrl, "another"})) {
+            IntegrationSystemSaveRequest request = new IntegrationSystemSaveRequest(
+                    "erp", "ERP", stored.getBaseUrl(), "REST", "OAUTH2_CLIENT",
+                    Map.of("tokenUrl", target[0], "clientId", target[1], "clientSecret", SecretCryptoService.MASK_PLACEHOLDER),
+                    5000, "", "ENABLED");
+            BusinessException denied = assertThrows(BusinessException.class, () -> service.updateSystem(adminUser, id, request));
+            assertEquals("integration.secret.reentry_required", denied.getMessageCode());
+        }
+        IntegrationSystemSaveRequest unchanged = new IntegrationSystemSaveRequest(
+                "erp", "ERP", stored.getBaseUrl(), "REST", "OAUTH2_CLIENT",
+                Map.of("tokenUrl", tokenUrl, "clientId", "original", "clientSecret", SecretCryptoService.MASK_PLACEHOLDER),
+                5000, "", "ENABLED");
+        service.updateSystem(adminUser, id, unchanged);
+        assertEquals("old-secret", cryptoService.decryptConfig(stored.getAuthConfigEnc()).get("clientSecret"));
     }
 
     @Test
@@ -198,7 +248,7 @@ class IntegrationServiceImplTest {
         when(endpointMapper.selectCount(any())).thenReturn(1L);
 
         IntegrationSystemSaveRequest updateReq = new IntegrationSystemSaveRequest(
-                "erp_sys", "ERP v2", "http://127.0.0.1:8080/api", "REST", "API_KEY",
+                "erp_sys", "ERP v2", "http://127.0.0.1:8080", "REST", "API_KEY",
                 Map.of("keyName", "X-API-Key", "apiKey", SecretCryptoService.MASK_PLACEHOLDER),
                 10_000, "updated", "DISABLED"
         );

@@ -160,7 +160,7 @@ public class IntegrationServiceImpl implements IntegrationService {
         entity.setBaseUrl(req.baseUrl().trim());
         entity.setDefaultProtocol(IntegrationProtocol.parseOrDefault(req.defaultProtocol()).name());
         entity.setAuthType(IntegrationAuthType.parseOrDefault(req.authType()).name());
-        entity.setAuthConfigEnc(cryptoService.encryptConfig(req.authConfig()));
+        entity.setAuthConfigEnc(cryptoService.encryptConfig(cryptoService.mergeSecretFields(Map.of(), req.authConfig())));
         entity.setTimeoutMs(clampTimeoutMs(req.timeoutMs(), 15_000));
         entity.setDescription(req.description() != null ? req.description().trim() : "");
         entity.setStatus(normalizeStatus(req.status()));
@@ -191,13 +191,21 @@ public class IntegrationServiceImpl implements IntegrationService {
         }
 
         Map<String, Object> oldPlain = cryptoService.decryptConfig(existing.getAuthConfigEnc());
-        Map<String, Object> mergedPlain = cryptoService.mergeSecretFields(oldPlain, req.authConfig());
+        // 同一主机也可能以不同路径隔离环境，不能只比较主机名。
+        IntegrationAuthType authType = IntegrationAuthType.parseOrDefault(req.authType());
+        Map<String, Object> incoming = req.authConfig() == null ? Map.of() : req.authConfig();
+        boolean sameTarget = Objects.equals(existing.getBaseUrl(), req.baseUrl().trim())
+                && authType.name().equals(existing.getAuthType())
+                && (authType != IntegrationAuthType.OAUTH2_CLIENT
+                    || (Objects.equals(oldPlain.get("tokenUrl"), incoming.get("tokenUrl"))
+                        && Objects.equals(oldPlain.get("clientId"), incoming.get("clientId"))));
+        Map<String, Object> mergedPlain = cryptoService.mergeSecretFields(sameTarget ? oldPlain : Map.of(), incoming);
 
         existing.setSystemCode(code);
         existing.setSystemName(req.systemName().trim());
         existing.setBaseUrl(req.baseUrl().trim());
         existing.setDefaultProtocol(IntegrationProtocol.parseOrDefault(req.defaultProtocol()).name());
-        existing.setAuthType(IntegrationAuthType.parseOrDefault(req.authType()).name());
+        existing.setAuthType(authType.name());
         existing.setAuthConfigEnc(cryptoService.encryptConfig(mergedPlain));
         existing.setTimeoutMs(clampTimeoutMs(req.timeoutMs(), 15_000));
         existing.setDescription(req.description() != null ? req.description().trim() : "");
