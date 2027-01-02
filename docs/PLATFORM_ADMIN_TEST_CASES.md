@@ -15,7 +15,7 @@
 | PA-09 | ReleaseBundleGateG3PostgresIntegration | 2 | 模型漂移使评估失效、快照回滚与追踪、工作流输出必填字段和发布门禁 |
 | PA-10 | DatabaseMigrationPostgresIntegration | 1 | 全量初始化、旧库幂等升级和失败回滚，单独依赖 Docker |
 | PA-11 | TokenQuotaController | 5 | 缺少会话或租户时拒绝请求，核对组织、角色、分页默认值及过滤条件 |
-| PA-12 | RuntimeSnapshotEvalCaseExecutor | 11 | 本地 HTTP 核对两种协议的参数与内容，验证快照缺失、空响应、运行时失败、关键词与 JSON 必填字段 |
+| PA-12 | RuntimeSnapshotEvalCaseExecutor | 17 | 本地 HTTP 核对两种协议的参数与内容，验证快照缺失、空响应、运行时失败、无断言时不发起请求、节点变量与冻结版本透传、JSON 必填字段 |
 | PA-13 | ReleaseBundleInternalController | 5 | 动作和工具编码精确匹配、配置异常拒绝、冻结版本与追踪信息透传 |
 | PA-14 | ReleaseBundleEvaluationCases | 10 | 冻结版本缺失、应用绑定不匹配、工作流契约加载失败、节点归属、专属用例分配与托管断言 |
 
@@ -31,4 +31,4 @@ mvn -B test -pl $module -am "-Dtest=$tests" "-Dsurefire.failIfNoSpecifiedTests=f
   "-Dcudx.pg.test.password=$env:TEST_PG_PASSWORD"
 ```
 
-`TEST_PG_URL` 使用 JDBC 地址。省略外部数据库配置时需具备 Docker 环境才能运行实库用例。PA-10 使用独立容器执行完整迁移，不能用局部建表结果替代。核对 Surefire 的跳过数，只有 104 项全部执行并通过才算清单全通过。
+`TEST_PG_URL` 使用 JDBC 地址。省略外部数据库配置时需具备 Docker 环境才能运行实库用例。PA-10 使用独立容器执行完整迁移，不能用局部建表结果替代。核对 Surefire 的跳过数，只有 110 项全部执行并通过才算清单全通过。

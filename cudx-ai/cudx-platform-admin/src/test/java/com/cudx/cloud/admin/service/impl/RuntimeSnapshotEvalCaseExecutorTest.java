@@ -7,10 +7,14 @@ import com.cudx.cloud.api.admin.dto.ModelRuntimeConfig;
 import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.api.runtime.client.AiExecutionClient;
+import com.cudx.cloud.api.runtime.dto.AiInvokeRequest;
 import com.cudx.cloud.api.runtime.dto.AiInvokeResponse;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
 import com.cudx.cloud.common.api.R;
 import com.sun.net.httpserver.HttpServer;
+import com.cudx.cloud.common.util.UuidV7Util;
 import org.junit.jupiter.api.AfterEach;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -29,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -196,5 +201,80 @@ class RuntimeSnapshotEvalCaseExecutorTest {
         }
         when(data.content()).thenReturn("```json\n{\"status\":\"OK\"}\n```");
         assertTrue(runtime.executeCase(bundle, null, json).passed());
+    }
+
+    /**
+     * 缺失关键词且不满足纯结构契约时不得发起推理。
+     * @throws IOException 启动本地模型服务失败
+     */
+    @Test
+    void invalidAssertionsNeverReachModel() throws IOException {
+        String url = serve("/api/chat", "{\"response\":\"OK\"}");
+        var snapshot = model(url, ModelProviderType.OLLAMA, Map.of(), null);
+        var controlled = new WorkflowAiNodeContractDTO("n", "审批", null, null, true, true, false,
+                List.of("status"), "{{input}}");
+        for (var invalid : List.of(
+                new EvalCaseInput("id", "hi", null),
+                new EvalCaseInput("id", "hi", " ", null, true, null),
+                new EvalCaseInput("id", "hi", "", null, true, List.of()),
+                new EvalCaseInput("id", "hi", "", null, true, List.of("status")),
+                new EvalCaseInput("id", "hi", "", null, true, List.of("status"), controlled, "n"))) {
+            var outcome = direct.executeCase(bundle, snapshot, invalid);
+            assertFalse(outcome.passed());
+            assertTrue(outcome.reason().contains("expectedKeyword"));
+            assertNull(body);
+        }
+    }
+
+    /** 普通节点可只校验结构，调用时应透传冻结版本并渲染节点变量。 */
+    @Test
+    void forwardsFrozenNodeAndUsesStructuredOutput() {
+        var client = mock(AiExecutionClient.class);
+        var runtime = new RuntimeSnapshotEvalCaseExecutor(mapper, client);
+        var agent = mock(AgentAppRuntimeConfig.class);
+        when(agent.appCode()).thenReturn("app");
+        bundle.setId(UuidV7Util.nextId());
+        bundle.setAgentAppVersionId(UuidV7Util.nextId());
+        bundle.setModelSnapshotId(UuidV7Util.nextId());
+        var node = new WorkflowAiNodeContractDTO("n", "分类", null, "app", false, true, true,
+                List.of("status"), "处理 {{input}}", Map.of("source", "{{origin}}"));
+        var json = new EvalCaseInput("id", "原文", null, Map.of("origin", "订单"),
+                true, node.requiredFields(), node, "n");
+        var data = mock(AiInvokeResponse.class);
+        when(data.content()).thenReturn("完成");
+        when(data.structuredData()).thenReturn(Map.of("status", "OK"));
+        when(client.invoke(any())).thenReturn(R.ok(data));
+        var result = runtime.executeCaseWithRuntimeConfig(bundle, null, agent, json);
+        assertTrue(result.passed(), result.reason());
+        var capture = ArgumentCaptor.forClass(AiInvokeRequest.class);
+        verify(client).invoke(capture.capture());
+        var request = capture.getValue();
+        assertEquals("处理 原文", request.userPrompt());
+        assertEquals(Map.of("source", "订单"), request.variables());
+        assertEquals("app", request.agentAppCode());
+        assertTrue(request.outputJson());
+        assertTrue(request.enableTools());
+        assertEquals(bundle.getId(), request.releaseBundleId());
+        assertEquals(bundle.getAgentAppVersionId(), request.agentAppVersionId());
+        assertEquals(bundle.getModelSnapshotId(), request.modelSnapshotId());
+    }
+
+    /**
+     * 普通节点只校验结构时仍必须检查必填字段。
+     * @param content 模型输出
+     * @throws IOException 启动本地模型服务失败
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"status\":\"OK\"}", "{\"other\":\"OK\"}", "[]", "{bad}"})
+    void verifiesDirectNodeContract(String content) throws IOException {
+        String url = serve("/api/chat", mapper.writeValueAsString(Map.of("message", Map.of("content", content))));
+        var snapshot = model(url, ModelProviderType.OLLAMA, Map.of(), null);
+        var node = new WorkflowAiNodeContractDTO("n", "分类", null, null, false, true, false,
+                List.of("status"), "{{input}}");
+        var json = new EvalCaseInput("id", "hi", null, null, true, node.requiredFields(), node, "n");
+        var result = direct.executeCase(bundle, snapshot, json);
+        assertEquals("{\"status\":\"OK\"}".equals(content), result.passed(), result.reason());
+        assertEquals(content, result.actualOutput());
+        assertTrue(body.at("/messages/0/content").asString().contains("JSON"));
     }
 }

@@ -89,8 +89,14 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
             AgentAppRuntimeConfig frozenAgentConfig,
             ReleaseBundleGateService.EvalCaseInput evalCase
     ) {
+        // 在选择推理路径前拒绝无有效断言的用例，避免无效调用。
+        String expected = evalCase.expectedKeyword() != null ? evalCase.expectedKeyword().trim() : "";
+        if (expected.isEmpty() && !isOrdinaryJsonContractOnlyCase(evalCase)) {
+            return new ReleaseBundleGateService.EvalCaseOutcome(
+                    evalCase.caseId(), false, "", "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
+        }
         if (aiExecutionClient != null) {
-            return executeViaRuntimeClient(bundle, frozenAgentConfig, evalCase);
+            return executeViaRuntimeClient(bundle, frozenAgentConfig, evalCase, expected);
         }
 
         if (snapshotModelConfig == null
@@ -167,13 +173,6 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
                 return new ReleaseBundleGateService.EvalCaseOutcome(
                         evalCase.caseId(), false, "", "真实模型推理返回空内容");
             }
-            String expected = evalCase.expectedKeyword() != null ? evalCase.expectedKeyword().trim() : "";
-            boolean allowJsonContractOnly = isOrdinaryJsonContractOnlyCase(evalCase);
-            if (expected.isEmpty() && !allowJsonContractOnly) {
-                return new ReleaseBundleGateService.EvalCaseOutcome(
-                        evalCase.caseId(), false, actualOutput, "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
-            }
-            // P0：与生产受控提案节点 AiAgentNodeExecutor 共用 WorkflowAiOutputContractValidator（SSOT）
             if (evalCase.requireJson()) {
                 Map<String, Object> parsedJson = tryParseJsonObject(actualOutput);
                 WorkflowAiOutputContractValidator.ValidationResult contractResult =
@@ -208,19 +207,15 @@ public class RuntimeSnapshotEvalCaseExecutor implements ReleaseBundleGateService
      * @param bundle            候选发布包实体
      * @param frozenAgentConfig 冻结 Agent 运行期配置
      * @param evalCase          单条评测用例输入
+     * @param expected          去除首尾空白的断言关键词
      * @return 单条评测用例执行结果
      */
     private ReleaseBundleGateService.EvalCaseOutcome executeViaRuntimeClient(
             ReleaseCandidateBundleEntity bundle,
             AgentAppRuntimeConfig frozenAgentConfig,
-            ReleaseBundleGateService.EvalCaseInput evalCase
+            ReleaseBundleGateService.EvalCaseInput evalCase,
+            String expected
     ) {
-        String expected = evalCase.expectedKeyword() != null ? evalCase.expectedKeyword().trim() : "";
-        boolean allowJsonContractOnly = isOrdinaryJsonContractOnlyCase(evalCase);
-        if (expected.isEmpty() && !allowJsonContractOnly) {
-            return new ReleaseBundleGateService.EvalCaseOutcome(
-                    evalCase.caseId(), false, "", "评测用例缺少期望断言关键词（expectedKeyword），拒绝通过");
-        }
         String rawInput = evalCase.promptInput() != null ? evalCase.promptInput() : "";
         Map<String, Object> contextVars = new LinkedHashMap<>();
         if (evalCase.variables() != null && !evalCase.variables().isEmpty()) {
