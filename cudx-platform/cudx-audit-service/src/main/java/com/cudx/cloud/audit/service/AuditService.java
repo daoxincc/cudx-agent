@@ -160,6 +160,9 @@ public interface AuditService {
             BigDecimal totalEstimatedCost,
             long highRiskOrBlockedCount,
             long openAlertCount,
+            long totalLoginLogs,
+            long todayLoginLogs,
+            long todayFailedLogins,
             int hotRetentionDays,
             Map<String, Long> stepTypeDistribution,
             Map<String, Long> riskDistribution
@@ -256,6 +259,13 @@ public interface AuditService {
     IntegrityVerifyResult verifyIntegrity();
 
     /**
+     * 获取最近一次防篡改哈希链完整性校验结果（尚未执行过校验时返回 {@code null}）。
+     *
+     * @return 最近一次完整性校验结果，无记录时返回 {@code null}
+     */
+    IntegrityVerifyResult getLatestIntegrityResult();
+
+    /**
      * 分页查询实时异常告警记录。
      *
      * @param status    告警状态（可选）
@@ -292,6 +302,14 @@ public interface AuditService {
      * @return 本次生成的归档日志列表
      */
     List<AuditArchiveLogEntity> runArchive(Integer retentionDays, String triggeredBy);
+
+    /**
+     * 受控下载指定批次的冷归档 JSONL 文件（强制校验租户归属与安全路径边界）。
+     *
+     * @param archiveId 归档批次记录 ID
+     * @return 归档文件载荷
+     */
+    ExportPayload downloadArchive(UUID archiveId);
 
     /**
      * 带水印合规导出数据变更审计日志。

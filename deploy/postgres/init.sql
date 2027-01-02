@@ -4645,4 +4645,62 @@ COMMENT ON COLUMN workflow_center.wf_biz_document_status.payload_snapshot IS '�
 COMMENT ON COLUMN workflow_center.wf_biz_document_status.created_at IS '创建时间';
 COMMENT ON COLUMN workflow_center.wf_biz_document_status.updated_at IS '更新时间';
 
+-- 审计概览增强：告警多租户索引、独立策略配置权限与告警/归档分类数据字典
+CREATE INDEX IF NOT EXISTS idx_audit_alert_tenant_status_created
+    ON audit_center.audit_alert (tenant_id, status, created_at DESC);
+
+INSERT INTO system_admin.sys_permission
+    (perm_code, perm_name, perm_type, parent_code, route_path, component, link_type, link_url, icon, visible, status, sort_order)
+VALUES
+    ('audit:policy:edit', '编辑审计策略', 'BUTTON', 'menu:audit:overview', '', '', 'INTERNAL', '', '', TRUE, 'ACTIVE', 614)
+ON CONFLICT (perm_code) DO NOTHING;
+
+UPDATE system_admin.sys_permission
+SET i18n_names = COALESCE(i18n_names, '{}'::jsonb) || jsonb_build_object('en-US', 'Edit Audit Policy')
+WHERE perm_code = 'audit:policy:edit'
+  AND NOT (COALESCE(i18n_names, '{}'::jsonb) ? 'en-US');
+
+INSERT INTO system_admin.sys_role_permission (tenant_id, role_code, perm_code)
+SELECT DISTINCT rp.tenant_id, rp.role_code, 'audit:policy:edit'
+FROM system_admin.sys_role_permission rp
+WHERE rp.perm_code = 'audit:alert:handle'
+ON CONFLICT (tenant_id, role_code, perm_code) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000064', 'default', 'audit_alert_type',       '审计告警类型', 'ACTIVE', TRUE, '审计中心实时风控告警规则类型',   'system', 'system'),
+    ('60000000-0000-0000-0000-000000000065', 'default', 'audit_archive_category', '审计归档分类', 'ACTIVE', TRUE, '审计日志冷热分离归档数据分类', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000641', 'default', 'audit_alert_type', '工具连续失败',   'TOOL_FAILURE_SPIKE',  'warning', FALSE, 10, 'ACTIVE', '统计窗口内工具或外部能力连续调用失败', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000642', 'default', 'audit_alert_type', 'Token 异常突增', 'TOKEN_SPIKE',         'warning', FALSE, 20, 'ACTIVE', '单会话累计 Token 消耗超出阈值',        'system', 'system'),
+    ('61000000-0000-0000-0000-000000000643', 'default', 'audit_alert_type', '安全护栏拦截',   'GUARDRAIL_VIOLATION', 'danger',  FALSE, 30, 'ACTIVE', '安全护栏或越权访问连续触发拦截',       'system', 'system'),
+    ('61000000-0000-0000-0000-000000000644', 'default', 'audit_alert_type', '极高危操作意图', 'HIGH_RISK_INTENT',    'danger',  FALSE, 40, 'ACTIVE', '命中极高危操作意图或极高危工具调用',   'system', 'system'),
+    ('61000000-0000-0000-0000-000000000645', 'default', 'audit_alert_type', '登录防暴力破解', 'LOGIN_BRUTE_FORCE',   'danger',  FALSE, 50, 'ACTIVE', '同账号或同来源 IP 短时连续登录失败',   'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000651', 'default', 'audit_archive_category', '数据变更审计',   'DATA_CHANGE', 'primary', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000652', 'default', 'audit_archive_category', 'Agent 审计轨迹', 'AGENT_TRACE', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000653', 'default', 'audit_archive_category', '登录审计日志',   'LOGIN_LOG',   'warning', FALSE, 30, 'ACTIVE', '', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+UPDATE system_admin.sys_dict_item AS d
+SET i18n_labels = COALESCE(d.i18n_labels, '{}'::jsonb) || jsonb_build_object('en-US', v.en_label)
+FROM (VALUES
+    ('audit_alert_type',       'TOOL_FAILURE_SPIKE',  'Tool Failure Spike'),
+    ('audit_alert_type',       'TOKEN_SPIKE',         'Token Usage Spike'),
+    ('audit_alert_type',       'GUARDRAIL_VIOLATION', 'Guardrail Violation'),
+    ('audit_alert_type',       'HIGH_RISK_INTENT',    'High-Risk Intent'),
+    ('audit_alert_type',       'LOGIN_BRUTE_FORCE',   'Login Brute Force'),
+    ('audit_archive_category', 'DATA_CHANGE',         'Data Changes'),
+    ('audit_archive_category', 'AGENT_TRACE',         'Agent Traces'),
+    ('audit_archive_category', 'LOGIN_LOG',           'Login Logs')
+) AS v(dict_code, item_value, en_label)
+WHERE d.dict_code = v.dict_code
+  AND d.item_value = v.item_value
+  AND NOT (COALESCE(d.i18n_labels, '{}'::jsonb) ? 'en-US');
+
 COMMIT;

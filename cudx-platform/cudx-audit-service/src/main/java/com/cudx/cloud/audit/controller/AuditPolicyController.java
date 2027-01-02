@@ -53,7 +53,7 @@ public class AuditPolicyController {
      * @return 更新后的策略快照
      */
     @Operation(summary = "更新审计告警与保留策略")
-    @RequirePermission("audit:alert:handle")
+    @RequirePermission("audit:policy:edit")
     @PutMapping
     public R<AuditPolicyService.PolicySnapshot> updatePolicy(@RequestBody AuditPolicyService.UpdatePolicyCommand request) {
         UserContext ctx = UserContextHolder.get();

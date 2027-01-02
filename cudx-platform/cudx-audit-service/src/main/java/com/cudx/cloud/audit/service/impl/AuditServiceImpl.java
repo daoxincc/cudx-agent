@@ -313,6 +313,22 @@ public class AuditServiceImpl implements AuditService {
                         .eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
         );
 
+        long totalLoginLogs = loginLogMapper.selectCount(
+                new LambdaQueryWrapper<AuditLoginLogEntity>()
+                        .eq(AuditLoginLogEntity::getTenantId, tenantId)
+        );
+        long todayLoginLogs = loginLogMapper.selectCount(
+                new LambdaQueryWrapper<AuditLoginLogEntity>()
+                        .eq(AuditLoginLogEntity::getTenantId, tenantId)
+                        .ge(AuditLoginLogEntity::getCreatedAt, todayStart)
+        );
+        long todayFailedLogins = loginLogMapper.selectCount(
+                new LambdaQueryWrapper<AuditLoginLogEntity>()
+                        .eq(AuditLoginLogEntity::getTenantId, tenantId)
+                        .eq(AuditLoginLogEntity::getStatus, AuditStatus.FAILED.name())
+                        .ge(AuditLoginLogEntity::getCreatedAt, todayStart)
+        );
+
         Map<String, Long> stepDist = new LinkedHashMap<>();
         for (AuditAgentTraceMapper.CountBucket bucket : agentTraceMapper.countGroupByStepType(tenantId)) {
             if (bucket.bucketKey() != null) {
@@ -335,6 +351,9 @@ public class AuditServiceImpl implements AuditService {
                 costSum != null ? costSum : BigDecimal.ZERO,
                 highRiskOrBlocked,
                 openAlerts,
+                totalLoginLogs,
+                todayLoginLogs,
+                todayFailedLogins,
                 archiveExportSupport.getHotRetentionDays(),
                 stepDist,
                 riskDist
@@ -349,6 +368,16 @@ public class AuditServiceImpl implements AuditService {
     @Override
     public IntegrityVerifyResult verifyIntegrity() {
         return hashChainSupport.verifyIntegrity();
+    }
+
+    /**
+     * 获取最近一次防篡改哈希链完整性校验结果。
+     *
+     * @return 最近一次完整性校验结果，无记录时返回 {@code null}
+     */
+    @Override
+    public IntegrityVerifyResult getLatestIntegrityResult() {
+        return hashChainSupport.getLatestVerifyResult();
     }
 
     /**
@@ -401,6 +430,17 @@ public class AuditServiceImpl implements AuditService {
     @Transactional(rollbackFor = Exception.class)
     public List<AuditArchiveLogEntity> runArchive(Integer retentionDays, String triggeredBy) {
         return archiveExportSupport.runArchive(retentionDays, triggeredBy);
+    }
+
+    /**
+     * 受控下载指定批次的冷归档文件。
+     *
+     * @param archiveId 归档批次记录 ID
+     * @return 归档文件载荷
+     */
+    @Override
+    public ExportPayload downloadArchive(UUID archiveId) {
+        return archiveExportSupport.downloadArchive(archiveId);
     }
 
     /**

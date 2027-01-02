@@ -66,11 +66,11 @@ const pageSize = ref(40)
 const query = reactive({
   sessionId: '',
   traceId: typeof route.query.traceId === 'string' ? route.query.traceId : '',
-  stepType: '',
-  riskLevel: '',
+  stepType: typeof route.query.stepType === 'string' ? route.query.stepType : '',
+  riskLevel: typeof route.query.riskLevel === 'string' ? route.query.riskLevel : '',
   modelName: '',
   actorName: '',
-  blocked: ''
+  blocked: typeof route.query.blocked === 'string' ? route.query.blocked : ''
 })
 
 const quickFilterOptions = computed<Array<{ key: QuickFilterKey; label: string }>>(() => [
@@ -220,11 +220,22 @@ async function onExport(format: 'xlsx' | 'json') {
 }
 
 watch(
-  () => route.query.traceId,
-  (val) => {
-    const nextTid = typeof val === 'string' ? val : ''
-    if (nextTid !== query.traceId) {
+  () => [route.query.traceId, route.query.riskLevel, route.query.stepType, route.query.blocked] as const,
+  ([valTrace, valRisk, valStep, valBlocked]) => {
+    const nextTid = typeof valTrace === 'string' ? valTrace : ''
+    const nextRisk = typeof valRisk === 'string' ? valRisk : ''
+    const nextStep = typeof valStep === 'string' ? valStep : ''
+    const nextBlocked = typeof valBlocked === 'string' ? valBlocked : ''
+    if (
+      nextTid !== query.traceId ||
+      nextRisk !== query.riskLevel ||
+      nextStep !== query.stepType ||
+      nextBlocked !== query.blocked
+    ) {
       query.traceId = nextTid
+      query.riskLevel = nextRisk
+      query.stepType = nextStep
+      query.blocked = nextBlocked
       loadData(true)
     }
   }

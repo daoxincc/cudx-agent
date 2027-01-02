@@ -13,15 +13,19 @@ import org.springframework.stereotype.Component;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 审计防篡改哈希链协作者：负责数据变更与 Agent 轨迹双链哈希计算、链头读取与全链完整性校验。
+ * 审计防篡改哈希链协作者：负责数据变更与 Agent 轨迹双链哈希计算、链头读取与游标分批流式完整性校验。
  */
 @Component
 public class AuditHashChainSupport {
 
+    private static final int VERIFY_BATCH_SIZE = 500;
+
     private final AuditDataChangeMapper dataChangeMapper;
     private final AuditAgentTraceMapper agentTraceMapper;
+    private final AtomicReference<AuditService.IntegrityVerifyResult> latestVerifyResult = new AtomicReference<>();
 
     /**
      * 构造方法，注入数据变更与 Agent 轨迹 Mapper。
@@ -38,19 +42,30 @@ public class AuditHashChainSupport {
     }
 
     /**
-     * 执行数据变更链与 Agent 轨迹链的防篡改哈希完整性校验。
+     * 执行数据变更链与 Agent 轨迹链的防篡改哈希完整性校验，并刷新最近一次校验结果快照。
      *
      * @return 双链校验汇总结果
      */
     public AuditService.IntegrityVerifyResult verifyIntegrity() {
         AuditService.IntegrityChainReport dcReport = verifyDataChangeChain();
         AuditService.IntegrityChainReport atReport = verifyAgentTraceChain();
-        return new AuditService.IntegrityVerifyResult(
+        AuditService.IntegrityVerifyResult result = new AuditService.IntegrityVerifyResult(
                 dcReport.intact() && atReport.intact(),
                 OffsetDateTime.now(),
                 dcReport,
                 atReport
         );
+        latestVerifyResult.set(result);
+        return result;
+    }
+
+    /**
+     * 获取最近一次防篡改哈希链完整性校验结果快照。
+     *
+     * @return 最近一次校验结果，尚未校验过时返回 {@code null}
+     */
+    public AuditService.IntegrityVerifyResult getLatestVerifyResult() {
+        return latestVerifyResult.get();
     }
 
     /**
@@ -128,54 +143,84 @@ public class AuditHashChainSupport {
     }
 
     /**
-     * 按序列号逐条校验数据变更审计表的哈希链完整性。
+     * 按序列号游标分批流式校验数据变更审计表的哈希链完整性，避免全表加载导致内存溢出。
      *
      * @return 数据变更链校验报告
      */
     private AuditService.IntegrityChainReport verifyDataChangeChain() {
-        List<AuditDataChangeEntity> all = dataChangeMapper.selectList(
-                new LambdaQueryWrapper<AuditDataChangeEntity>().orderByAsc(AuditDataChangeEntity::getSeqNo)
-        );
-        // 从创世哈希出发按序列号升序逐条验链：先核对前驱链指针连续性，再重算当前记录哈希检测内容篡改
+        // 从创世哈希出发按 seqNo 游标分批升序验链：恒定批次内存占用，先核对前驱链指针连续性，再重算哈希检测内容篡改
         String expectedPrev = AuditHashUtil.GENESIS_HASH;
-        for (AuditDataChangeEntity item : all) {
-            if (!Objects.equals(expectedPrev, item.getPrevHash())) {
-                return new AuditService.IntegrityChainReport("audit_data_change", all.size(), false,
-                        item.getId(), item.getSeqNo(), "前驱哈希断链，疑似存在记录缺失或篡改");
+        long totalChecked = 0L;
+        Long lastSeqNo = null;
+        while (true) {
+            LambdaQueryWrapper<AuditDataChangeEntity> wrapper = new LambdaQueryWrapper<AuditDataChangeEntity>()
+                    .gt(lastSeqNo != null, AuditDataChangeEntity::getSeqNo, lastSeqNo)
+                    .orderByAsc(AuditDataChangeEntity::getSeqNo);
+            Page<AuditDataChangeEntity> page = dataChangeMapper.selectPage(
+                    new Page<>(1, VERIFY_BATCH_SIZE, false), wrapper);
+            List<AuditDataChangeEntity> batch = page != null && page.getRecords() != null ? page.getRecords() : List.of();
+            if (batch.isEmpty()) {
+                break;
             }
-            String recomputed = computeDataChangeHash(item);
-            if (!Objects.equals(recomputed, item.getRecordHash())) {
-                return new AuditService.IntegrityChainReport("audit_data_change", all.size(), false,
-                        item.getId(), item.getSeqNo(), "当前记录哈希不匹配，数据内容疑似被篡改");
+            for (AuditDataChangeEntity item : batch) {
+                totalChecked++;
+                if (!Objects.equals(expectedPrev, item.getPrevHash())) {
+                    return new AuditService.IntegrityChainReport("audit_data_change", totalChecked, false,
+                            item.getId(), item.getSeqNo(), "前驱哈希断链，疑似存在记录缺失或篡改");
+                }
+                String recomputed = computeDataChangeHash(item);
+                if (!Objects.equals(recomputed, item.getRecordHash())) {
+                    return new AuditService.IntegrityChainReport("audit_data_change", totalChecked, false,
+                            item.getId(), item.getSeqNo(), "当前记录哈希不匹配，数据内容疑似被篡改");
+                }
+                expectedPrev = item.getRecordHash();
+                lastSeqNo = item.getSeqNo();
             }
-            expectedPrev = item.getRecordHash();
+            if (batch.size() < VERIFY_BATCH_SIZE) {
+                break;
+            }
         }
-        return new AuditService.IntegrityChainReport("audit_data_change", all.size(), true, null, null, "哈希链完整无篡改");
+        return new AuditService.IntegrityChainReport("audit_data_change", totalChecked, true, null, null, "哈希链完整无篡改");
     }
 
     /**
-     * 按序列号逐条校验 Agent 审计轨迹表的哈希链完整性。
+     * 按序列号游标分批流式校验 Agent 审计轨迹表的哈希链完整性，避免全表加载导致内存溢出。
      *
      * @return Agent 轨迹链校验报告
      */
     private AuditService.IntegrityChainReport verifyAgentTraceChain() {
-        List<AuditAgentTraceEntity> all = agentTraceMapper.selectList(
-                new LambdaQueryWrapper<AuditAgentTraceEntity>().orderByAsc(AuditAgentTraceEntity::getSeqNo)
-        );
-        // 从创世哈希出发按序列号升序逐条验链：先核对前驱链指针连续性，再重算当前轨迹哈希检测内容篡改
+        // 从创世哈希出发按 seqNo 游标分批升序验链：恒定批次内存占用，先核对前驱链指针连续性，再重算哈希检测内容篡改
         String expectedPrev = AuditHashUtil.GENESIS_HASH;
-        for (AuditAgentTraceEntity item : all) {
-            if (!Objects.equals(expectedPrev, item.getPrevHash())) {
-                return new AuditService.IntegrityChainReport("audit_agent_trace", all.size(), false,
-                        item.getId(), item.getSeqNo(), "前驱哈希断链，疑似存在记录缺失或篡改");
+        long totalChecked = 0L;
+        Long lastSeqNo = null;
+        while (true) {
+            LambdaQueryWrapper<AuditAgentTraceEntity> wrapper = new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                    .gt(lastSeqNo != null, AuditAgentTraceEntity::getSeqNo, lastSeqNo)
+                    .orderByAsc(AuditAgentTraceEntity::getSeqNo);
+            Page<AuditAgentTraceEntity> page = agentTraceMapper.selectPage(
+                    new Page<>(1, VERIFY_BATCH_SIZE, false), wrapper);
+            List<AuditAgentTraceEntity> batch = page != null && page.getRecords() != null ? page.getRecords() : List.of();
+            if (batch.isEmpty()) {
+                break;
             }
-            String recomputed = computeAgentTraceHash(item);
-            if (!Objects.equals(recomputed, item.getRecordHash())) {
-                return new AuditService.IntegrityChainReport("audit_agent_trace", all.size(), false,
-                        item.getId(), item.getSeqNo(), "当前记录哈希不匹配，数据内容疑似被篡改");
+            for (AuditAgentTraceEntity item : batch) {
+                totalChecked++;
+                if (!Objects.equals(expectedPrev, item.getPrevHash())) {
+                    return new AuditService.IntegrityChainReport("audit_agent_trace", totalChecked, false,
+                            item.getId(), item.getSeqNo(), "前驱哈希断链，疑似存在记录缺失或篡改");
+                }
+                String recomputed = computeAgentTraceHash(item);
+                if (!Objects.equals(recomputed, item.getRecordHash())) {
+                    return new AuditService.IntegrityChainReport("audit_agent_trace", totalChecked, false,
+                            item.getId(), item.getSeqNo(), "当前记录哈希不匹配，数据内容疑似被篡改");
+                }
+                expectedPrev = item.getRecordHash();
+                lastSeqNo = item.getSeqNo();
             }
-            expectedPrev = item.getRecordHash();
+            if (batch.size() < VERIFY_BATCH_SIZE) {
+                break;
+            }
         }
-        return new AuditService.IntegrityChainReport("audit_agent_trace", all.size(), true, null, null, "哈希链完整无篡改");
+        return new AuditService.IntegrityChainReport("audit_agent_trace", totalChecked, true, null, null, "哈希链完整无篡改");
     }
 }

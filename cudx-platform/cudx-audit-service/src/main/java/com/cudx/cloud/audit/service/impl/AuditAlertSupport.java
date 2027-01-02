@@ -1,6 +1,7 @@
 package com.cudx.cloud.audit.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.enums.AgentAuditEventType;
 import com.cudx.cloud.audit.entity.AuditAgentTraceEntity;
@@ -21,6 +22,7 @@ import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.common.constant.TenantConstants;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.CudxBeanUtil;
 import com.cudx.cloud.common.util.UuidV7Util;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -98,6 +101,7 @@ public class AuditAlertSupport {
      * 实时异常告警创建命令。
      */
     private record AlertCommand(
+            String tenantId,
             String alertType,
             String severity,
             String title,
@@ -109,7 +113,7 @@ public class AuditAlertSupport {
     ) {}
 
     /**
-     * 分页查询实时异常告警列表。
+     * 分页查询当前租户的实时异常告警列表。
      *
      * @param status    告警状态（可选）
      * @param alertType 告警类型（可选）
@@ -120,7 +124,9 @@ public class AuditAlertSupport {
     public PageResult<AuditAlertEntity> queryAlerts(String status, String alertType, int pageNum, int pageSize) {
         int safePage = Math.max(pageNum, 1);
         int safeSize = Math.min(Math.max(pageSize, 1), 100);
+        String tenantId = UserContextHolder.tenantIdOrDefault();
         LambdaQueryWrapper<AuditAlertEntity> wrapper = new LambdaQueryWrapper<AuditAlertEntity>()
+                .eq(AuditAlertEntity::getTenantId, tenantId)
                 .eq(hasText(status), AuditAlertEntity::getStatus, status)
                 .eq(hasText(alertType), AuditAlertEntity::getAlertType, alertType)
                 .orderByDesc(AuditAlertEntity::getCreatedAt);
@@ -129,7 +135,7 @@ public class AuditAlertSupport {
     }
 
     /**
-     * 处置指定异常告警并更新处理状态、处理人与备注信息。
+     * 处置当前租户下的指定异常告警并更新处理状态、处理人与备注信息。
      *
      * @param alertId   告警 ID
      * @param status    目标处理状态（ACKNOWLEDGED / RESOLVED / IGNORED）
@@ -139,8 +145,9 @@ public class AuditAlertSupport {
      */
     @Transactional(rollbackFor = Exception.class)
     public AuditAlertEntity handleAlert(UUID alertId, String status, String comment, String handledBy) {
+        String tenantId = UserContextHolder.tenantIdOrDefault();
         AuditAlertEntity alert = alertMapper.selectById(alertId);
-        if (alert == null) {
+        if (alert == null || !Objects.equals(tenantId, defaultIfBlank(alert.getTenantId(), TenantConstants.DEFAULT_TENANT))) {
             // 告警记录不存在
             throw BusinessException.of(AuditErrorCode.ALERT_NOT_FOUND);
         }
@@ -149,11 +156,20 @@ public class AuditAlertSupport {
             // 无效的告警处理状态：{0}
             throw BusinessException.of(AuditErrorCode.ALERT_INVALID_STATUS, status);
         }
+        String operator = defaultIfBlank(handledBy, BuiltInRoleConstants.USERNAME_ADMIN);
+        OffsetDateTime handledAt = OffsetDateTime.now();
+        // 使用定向局部更新避免并发覆盖告警其他字段
+        alertMapper.update(new LambdaUpdateWrapper<AuditAlertEntity>()
+                .eq(AuditAlertEntity::getId, alertId)
+                .eq(AuditAlertEntity::getTenantId, alert.getTenantId())
+                .set(AuditAlertEntity::getStatus, normalized)
+                .set(AuditAlertEntity::getHandledBy, operator)
+                .set(AuditAlertEntity::getHandledComment, comment)
+                .set(AuditAlertEntity::getHandledAt, handledAt));
         alert.setStatus(normalized);
-        alert.setHandledBy(defaultIfBlank(handledBy, BuiltInRoleConstants.USERNAME_ADMIN));
+        alert.setHandledBy(operator);
         alert.setHandledComment(comment);
-        alert.setHandledAt(OffsetDateTime.now());
-        alertMapper.updateById(alert);
+        alert.setHandledAt(handledAt);
         return alert;
     }
 
@@ -164,7 +180,8 @@ public class AuditAlertSupport {
      */
     public void evaluateRealtimeAlerts(AuditAgentTraceEntity event) {
         try {
-            AuditPolicyService.PolicySnapshot policy = resolvePolicy(event.getTenantId());
+            String tenantId = defaultIfBlank(event.getTenantId(), TenantConstants.DEFAULT_TENANT);
+            AuditPolicyService.PolicySnapshot policy = resolvePolicy(tenantId);
             int toolWin = policy != null ? policy.toolFailureWindowMinutes() : toolFailureWindowMinutes;
             long toolThreshold = policy != null ? policy.toolFailureThreshold() : toolFailureThreshold;
             long tokenSpikeThreshold = policy != null ? policy.sessionTokenSpikeThreshold() : sessionTokenSpikeThreshold;
@@ -178,13 +195,14 @@ public class AuditAlertSupport {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(toolWin);
                 long failCount = agentTraceMapper.selectCount(
                         new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                                .eq(AuditAgentTraceEntity::getTenantId, tenantId)
                                 .in(AuditAgentTraceEntity::getStepType,
                                         List.of(AgentAuditEventType.TOOL_CALL.name(), AgentAuditEventType.MCP_CALL.name()))
                                 .ne(AuditAgentTraceEntity::getStatus, AuditStatus.SUCCESS.name())
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
                 if (failCount >= toolThreshold) {
-                    createAlertIfAbsent(new AlertCommand(AuditAlertType.TOOL_FAILURE_SPIKE.name(), AuditRiskLevel.HIGH.name(),
+                    createAlertIfAbsent(new AlertCommand(tenantId, AuditAlertType.TOOL_FAILURE_SPIKE.name(), AuditRiskLevel.HIGH.name(),
                             "高频工具调用失败告警",
                             String.format("近 %d 分钟内工具/MCP 调用累计失败 %d 次（最新工具：%s，错误：%s）",
                                     toolWin, failCount, event.getToolName(), event.getErrorMessage()),
@@ -194,10 +212,10 @@ public class AuditAlertSupport {
 
             // 2. 单次会话 Token 异常飙升告警
             if (hasText(event.getSessionId()) && event.getTotalTokens() != null && event.getTotalTokens() > 0) {
-                Long sessionTokens = agentTraceMapper.sumSessionTokens(event.getTenantId(), event.getSessionId());
+                Long sessionTokens = agentTraceMapper.sumSessionTokens(tenantId, event.getSessionId());
                 if (sessionTokens != null && sessionTokens >= tokenSpikeThreshold) {
                     OffsetDateTime recent = OffsetDateTime.now().minusHours(1);
-                    createAlertIfAbsent(new AlertCommand(AuditAlertType.TOKEN_SPIKE.name(), AuditRiskLevel.MEDIUM.name(),
+                    createAlertIfAbsent(new AlertCommand(tenantId, AuditAlertType.TOKEN_SPIKE.name(), AuditRiskLevel.MEDIUM.name(),
                             "单次会话 Token 消耗异常飙升",
                             String.format("会话 %s 累计 Token 消耗已达 %d（超过告警阈值 %d）",
                                     event.getSessionId(), sessionTokens, tokenSpikeThreshold),
@@ -210,13 +228,14 @@ public class AuditAlertSupport {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardWin);
                 long blockedCount = agentTraceMapper.selectCount(
                         new LambdaQueryWrapper<AuditAgentTraceEntity>()
+                                .eq(AuditAgentTraceEntity::getTenantId, tenantId)
                                 .eq(AuditAgentTraceEntity::getBlocked, true)
                                 .eq(hasText(event.getActorName()), AuditAgentTraceEntity::getActorName, event.getActorName())
                                 .ge(AuditAgentTraceEntity::getCreatedAt, windowStart)
                 );
                 if (blockedCount >= guardThreshold
                         || AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
-                    createAlertIfAbsent(new AlertCommand(AuditAlertType.GUARDRAIL_VIOLATION.name(), AuditRiskLevel.CRITICAL.name(),
+                    createAlertIfAbsent(new AlertCommand(tenantId, AuditAlertType.GUARDRAIL_VIOLATION.name(), AuditRiskLevel.CRITICAL.name(),
                             "安全护栏 / 越权访问拦截告警",
                             String.format("操作人 %s 近 %d 分钟内触发安全拦截 %d 次（类型：%s，详情：%s）",
                                     event.getActorName(), guardWin, blockedCount,
@@ -232,7 +251,7 @@ public class AuditAlertSupport {
                     && AuditRiskLevel.CRITICAL.name().equalsIgnoreCase(event.getRiskLevel())) {
                 OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(guardWin);
                 boolean isTool = !AgentAuditEventType.USER_INPUT.matches(event.getStepType());
-                createAlertIfAbsent(new AlertCommand(AuditAlertType.HIGH_RISK_INTENT.name(), AuditRiskLevel.CRITICAL.name(),
+                createAlertIfAbsent(new AlertCommand(tenantId, AuditAlertType.HIGH_RISK_INTENT.name(), AuditRiskLevel.CRITICAL.name(),
                         isTool ? "Agent 极高危工具调用告警" : "Agent 极高危操作意图告警",
                         isTool
                                 ? String.format("操作人 %s 触发极高危工具调用（工具：%s，类型：%s，详情：%s）",
@@ -262,13 +281,13 @@ public class AuditAlertSupport {
             return;
         }
         try {
-            AuditPolicyService.PolicySnapshot policy = resolvePolicy(event.getTenantId());
+            String tenantId = defaultIfBlank(event.getTenantId(), TenantConstants.DEFAULT_TENANT);
+            AuditPolicyService.PolicySnapshot policy = resolvePolicy(tenantId);
             int cfgWindow = policy != null ? policy.loginFailureWindowMinutes() : loginFailureWindowMinutes;
             long cfgThreshold = policy != null ? policy.loginFailureThreshold() : loginFailureThreshold;
             int windowMin = cfgWindow > 0 ? cfgWindow : 5;
             long threshold = cfgThreshold > 0 ? cfgThreshold : 5;
             OffsetDateTime windowStart = OffsetDateTime.now().minusMinutes(windowMin);
-            String tenantId = defaultIfBlank(event.getTenantId(), TenantConstants.DEFAULT_TENANT);
 
             if (hasText(event.getUsername())) {
                 long userFailCount = loginLogMapper.selectCount(
@@ -280,6 +299,7 @@ public class AuditAlertSupport {
                 );
                 if (userFailCount >= threshold) {
                     createAlertIfAbsent(new AlertCommand(
+                            tenantId,
                             AuditAlertType.LOGIN_BRUTE_FORCE.name(),
                             AuditRiskLevel.HIGH.name(),
                             "账号连续登录失败告警",
@@ -305,6 +325,7 @@ public class AuditAlertSupport {
                 );
                 if (ipFailCount >= threshold) {
                     createAlertIfAbsent(new AlertCommand(
+                            tenantId,
                             AuditAlertType.LOGIN_BRUTE_FORCE.name(),
                             AuditRiskLevel.HIGH.name(),
                             "来源 IP 连续登录失败告警",
@@ -329,8 +350,10 @@ public class AuditAlertSupport {
      * @param cmd 告警创建命令
      */
     private void createAlertIfAbsent(AlertCommand cmd) {
+        String tenantId = defaultIfBlank(cmd.tenantId(), TenantConstants.DEFAULT_TENANT);
         long existing = alertMapper.selectCount(
                 new LambdaQueryWrapper<AuditAlertEntity>()
+                        .eq(AuditAlertEntity::getTenantId, tenantId)
                         .eq(AuditAlertEntity::getAlertType, cmd.alertType())
                         .eq(AuditAlertEntity::getStatus, AuditAlertStatus.OPEN.name())
                         .eq(hasText(cmd.sessionId()), AuditAlertEntity::getSessionId, cmd.sessionId())
@@ -342,7 +365,7 @@ public class AuditAlertSupport {
         AuditAlertEntity alert = new AuditAlertEntity();
         CudxBeanUtil.copyProperties(cmd, alert);
         alert.setId(UuidV7Util.nextId());
-        alert.setTenantId(TenantConstants.DEFAULT_TENANT);
+        alert.setTenantId(tenantId);
         alert.setStatus(AuditAlertStatus.OPEN.name());
         alertMapper.insert(alert);
     }

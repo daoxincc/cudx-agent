@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh, Search, Setting, View } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
@@ -20,6 +21,7 @@ import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'AuditLoginLogsView' })
 
+const route = useRoute()
 const tableRef = ref<CudxTableInstance<LoginLogAuditItem> | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)
 const sessionPolicyDialogRef = ref<InstanceType<typeof SessionPolicyDialog> | null>(null)
@@ -30,8 +32,22 @@ const query = reactive({
   keyword: '',
   eventType: '',
   loginMethod: '',
-  status: ''
+  status: typeof route.query.status === 'string' ? route.query.status : '',
+  traceId: typeof route.query.traceId === 'string' ? route.query.traceId : ''
 })
+
+watch(
+  () => [route.query.status, route.query.traceId] as const,
+  ([nextStatus, nextTraceId]) => {
+    const statusVal = typeof nextStatus === 'string' ? nextStatus : ''
+    const traceVal = typeof nextTraceId === 'string' ? nextTraceId : ''
+    if (statusVal !== query.status || traceVal !== query.traceId) {
+      query.status = statusVal
+      query.traceId = traceVal
+      tableRef.value?.search()
+    }
+  }
+)
 
 function buildParams(extra: Record<string, unknown> = {}) {
   const params: Record<string, unknown> = { ...query, ...extra }

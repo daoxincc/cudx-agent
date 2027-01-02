@@ -138,6 +138,9 @@ export interface AuditDashboardStats {
   totalEstimatedCost: number
   highRiskOrBlockedCount: number
   openAlertCount: number
+  totalLoginLogs: number
+  todayLoginLogs: number
+  todayFailedLogins: number
   hotRetentionDays: number
   stepTypeDistribution: Record<string, number>
   riskDistribution: Record<string, number>
@@ -194,6 +197,10 @@ export async function verifyAuditIntegrity(): Promise<IntegrityVerifyResult> {
   return request<IntegrityVerifyResult>('/api/v1/audit/integrity/verify')
 }
 
+export async function fetchLatestAuditIntegrity(): Promise<IntegrityVerifyResult | null> {
+  return request<IntegrityVerifyResult | null>('/api/v1/audit/integrity/latest')
+}
+
 export async function fetchAuditAlerts(
   params: Record<string, unknown> = {}
 ): Promise<PageResult<AuditAlertItem>> {
@@ -219,6 +226,13 @@ export async function runAuditArchive(retentionDays?: number): Promise<AuditArch
     method: 'POST',
     body: JSON.stringify(retentionDays ? { retentionDays } : {})
   })
+}
+
+export async function downloadAuditArchiveFile(id: string, filename?: string): Promise<void> {
+  await downloadFile(
+    `/api/v1/audit/archives/${encodeURIComponent(id)}/download`,
+    filename || `audit-archive-${id}.jsonl`
+  )
 }
 
 export async function exportDataChangesFile(

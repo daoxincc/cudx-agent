@@ -20,6 +20,7 @@ import com.cudx.cloud.common.audit.AuditRiskLevel;
 import com.cudx.cloud.common.audit.AuditStatus;
 import com.cudx.cloud.audit.enums.AuditAlertType;
 import com.cudx.cloud.audit.enums.AuditArchiveStatus;
+import com.cudx.cloud.audit.enums.AuditErrorCode;
 import org.mockito.ArgumentCaptor;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.export.core.ExcelExporter;
@@ -171,6 +172,7 @@ class AuditArchiveAndAlertSupportTest {
         // 分页与处置
         AuditAlertEntity alert = new AuditAlertEntity();
         alert.setId(UUID.randomUUID());
+        alert.setTenantId("default");
         Page<AuditAlertEntity> p = new Page<>(1, 10);
         p.setRecords(List.of(alert));
         p.setTotal(1);
@@ -180,10 +182,20 @@ class AuditArchiveAndAlertSupportTest {
         when(alertMapper.selectById(alert.getId())).thenReturn(null);
         assertThrows(BusinessException.class, () -> alertSupport.handleAlert(alert.getId(), "RESOLVED", "ok", "admin"));
 
+        // 跨租户告警处置应被拒绝
+        AuditAlertEntity foreignAlert = new AuditAlertEntity();
+        foreignAlert.setId(UUID.randomUUID());
+        foreignAlert.setTenantId("tenant-other");
+        when(alertMapper.selectById(foreignAlert.getId())).thenReturn(foreignAlert);
+        BusinessException crossTenantEx = assertThrows(BusinessException.class,
+                () -> alertSupport.handleAlert(foreignAlert.getId(), "RESOLVED", "ok", "admin"));
+        assertEquals(AuditErrorCode.ALERT_NOT_FOUND.messageCode(), crossTenantEx.getMessageCode());
+
         when(alertMapper.selectById(alert.getId())).thenReturn(alert);
         assertThrows(BusinessException.class, () -> alertSupport.handleAlert(alert.getId(), "INVALID_ST", "ok", "admin"));
         AuditAlertEntity handled = alertSupport.handleAlert(alert.getId(), "RESOLVED", "已核查", "sec-ops");
         assertEquals("RESOLVED", handled.getStatus());
+        verify(alertMapper).update(any());
 
         // Agent 4 类实时告警同时命中（TOOL_CALL + FAILED + 高 Token + blocked + CRITICAL）
         AuditAgentTraceEntity event = new AuditAgentTraceEntity();
@@ -255,5 +267,41 @@ class AuditArchiveAndAlertSupportTest {
             assertEquals(List.of(existing), files.toList());
         }
         assertEquals("previous", Files.readString(existing));
+    }
+
+    @Test
+    @DisplayName("受控归档文件下载支持正常下载并阻断路径穿越与无效批次")
+    void downloadArchive_enforcesPathBoundaryAndStatus(@TempDir Path dir) throws IOException {
+        ReflectionTestUtils.setField(archiveSupport, "archiveDir", dir.toString());
+        Path validFile = Files.writeString(dir.resolve("data_change-archive-1.jsonl"), "{\"id\":1}\n");
+
+        UUID validId = UUID.randomUUID();
+        AuditArchiveLogEntity validLog = new AuditArchiveLogEntity();
+        validLog.setId(validId);
+        validLog.setTenantId("default");
+        validLog.setStatus(AuditArchiveStatus.SUCCESS.name());
+        validLog.setArchivePath(validFile.toString());
+        when(archiveLogMapper.selectOne(any())).thenReturn(validLog);
+
+        AuditService.ExportPayload downloaded = archiveSupport.downloadArchive(validId);
+        assertEquals("data_change-archive-1.jsonl", downloaded.filename());
+        assertEquals("{\"id\":1}\n", new String(downloaded.content(), java.nio.charset.StandardCharsets.UTF_8));
+
+        // 路径穿越攻击应被拒绝
+        AuditArchiveLogEntity escapeLog = new AuditArchiveLogEntity();
+        escapeLog.setId(UUID.randomUUID());
+        escapeLog.setTenantId("default");
+        escapeLog.setStatus(AuditArchiveStatus.SUCCESS.name());
+        escapeLog.setArchivePath(dir.resolve("../outside.jsonl").toString());
+        when(archiveLogMapper.selectOne(any())).thenReturn(escapeLog);
+        BusinessException traversalEx = assertThrows(BusinessException.class,
+                () -> archiveSupport.downloadArchive(escapeLog.getId()));
+        assertEquals(AuditErrorCode.ARCHIVE_FILE_UNAVAILABLE.messageCode(), traversalEx.getMessageCode());
+
+        // 归档记录不存在（含跨租户）应返回 ARCHIVE_NOT_FOUND
+        when(archiveLogMapper.selectOne(any())).thenReturn(null);
+        BusinessException notFoundEx = assertThrows(BusinessException.class,
+                () -> archiveSupport.downloadArchive(UUID.randomUUID()));
+        assertEquals(AuditErrorCode.ARCHIVE_NOT_FOUND.messageCode(), notFoundEx.getMessageCode());
     }
 }

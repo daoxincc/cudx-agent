@@ -69,7 +69,7 @@ public class AuditController {
      * @return 审计看板统计数据
      */
     @Operation(summary = "审计统计看板概览")
-    @RequirePermission("menu:audit:overview")
+    @RequirePermission({"menu:audit:overview", "menu:audit:agent-traces"})
     @GetMapping("/dashboard")
     public R<AuditService.DashboardStats> dashboard() {
         return R.ok(auditService.getDashboardStats());
@@ -124,6 +124,18 @@ public class AuditController {
     @GetMapping("/integrity/verify")
     public R<AuditService.IntegrityVerifyResult> verifyIntegrity() {
         return R.ok(auditService.verifyIntegrity());
+    }
+
+    /**
+     * 查询最近一次防篡改哈希链完整性校验结果快照。
+     *
+     * @return 最近一次完整性校验结果，尚未校验过时 data 为 null
+     */
+    @Operation(summary = "查询最近一次防篡改哈希链校验结果")
+    @RequirePermission("menu:audit:overview")
+    @GetMapping("/integrity/latest")
+    public R<AuditService.IntegrityVerifyResult> latestIntegrity() {
+        return R.ok(auditService.getLatestIntegrityResult());
     }
 
     /**
@@ -192,6 +204,20 @@ public class AuditController {
         String operator = user != null && user.username() != null ? user.username() : BuiltInRoleConstants.USERNAME_ADMIN;
         Integer days = request != null ? request.retentionDays() : null;
         return R.ok(auditService.runArchive(days, operator));
+    }
+
+    /**
+     * 受控下载指定冷归档批次的 JSONL 归档文件。
+     *
+     * @param id 归档批次 ID
+     * @return 附件文件下载响应
+     */
+    @Operation(summary = "受控下载冷归档文件")
+    @RequirePermission("audit:export")
+    @GetMapping("/archives/{id}/download")
+    public ResponseEntity<byte[]> downloadArchive(@PathVariable UUID id) {
+        AuditService.ExportPayload payload = auditService.downloadArchive(id);
+        return toFileResponse(payload);
     }
 
     /**

@@ -1,20 +1,31 @@
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
-import { formatDateTime } from '@/utils/date'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { CircleCheck, Edit, FolderOpened, Refresh, Setting, Warning } from '@element-plus/icons-vue'
+import { useI18n } from 'vue-i18n'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  CircleCheck,
+  Download,
+  Edit,
+  FolderOpened,
+  Refresh,
+  Setting,
+  Warning
+} from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
-import CudxTable from '@/components/CudxTable.vue'
+import CudxCopyText from '@/components/CudxCopyText.vue'
+import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
+import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import AlertHandleDialog from './AlertHandleDialog.vue'
 import AuditPolicyDialog from './AuditPolicyDialog.vue'
 import {
+  downloadAuditArchiveFile,
   fetchAuditAlerts,
   fetchAuditArchives,
   fetchAuditDashboard,
+  fetchLatestAuditIntegrity,
   runAuditArchive,
   verifyAuditIntegrity,
   type AuditAlertItem,
@@ -22,39 +33,112 @@ import {
   type AuditDashboardStats,
   type IntegrityVerifyResult
 } from '@/api/audit'
+import { formatDateTime } from '@/utils/date'
+import { isUserCancelError, logWarn } from '@/utils/errorLog'
 import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'AuditOverviewView' })
 
+interface DistributionEntry {
+  key: string
+  count: number
+  percent: number
+}
+
+const RISK_DISPLAY_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+
+const { t } = useI18n()
 const router = useRouter()
+
+const alertTableRef = ref<CudxTableInstance<AuditAlertItem> | null>(null)
 const alertHandleDialogRef = ref<InstanceType<typeof AlertHandleDialog> | null>(null)
 const auditPolicyDialogRef = ref<InstanceType<typeof AuditPolicyDialog> | null>(null)
+
 const loading = ref(false)
 const verifying = ref(false)
 const archiving = ref(false)
+const downloadingId = ref<string | null>(null)
+
 const stats = ref<AuditDashboardStats | null>(null)
 const integrity = ref<IntegrityVerifyResult | null>(null)
-const alerts = ref<AuditAlertItem[]>([])
 const archives = ref<AuditArchiveLogItem[]>([])
 const activeTab = ref<'alerts' | 'archives'>('alerts')
 
-async function loadAll() {
+const alertQuery = reactive({
+  status: '',
+  alertType: ''
+})
+
+const riskDistributionList = computed<DistributionEntry[]>(() => {
+  const dist = stats.value?.riskDistribution || {}
+  const entries = Object.entries(dist)
+    .filter(([, count]) => Number(count) > 0)
+    .sort((a, b) => {
+      const idxA = RISK_DISPLAY_ORDER.indexOf(a[0])
+      const idxB = RISK_DISPLAY_ORDER.indexOf(b[0])
+      const orderA = idxA === -1 ? 99 : idxA
+      const orderB = idxB === -1 ? 99 : idxB
+      return orderA - orderB
+    })
+  const total = entries.reduce((sum, [, count]) => sum + Number(count), 0)
+  return entries.map(([key, count]) => ({
+    key,
+    count: Number(count),
+    percent: total > 0 ? Math.round((Number(count) / total) * 100) : 0
+  }))
+})
+
+const stepDistributionList = computed<DistributionEntry[]>(() => {
+  const dist = stats.value?.stepTypeDistribution || {}
+  const entries = Object.entries(dist)
+    .filter(([, count]) => Number(count) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, 6)
+  const total = entries.reduce((sum, [, count]) => sum + Number(count), 0)
+  return entries.map(([key, count]) => ({
+    key,
+    count: Number(count),
+    percent: total > 0 ? Math.round((Number(count) / total) * 100) : 0
+  }))
+})
+
+async function loadAlerts(params: Record<string, unknown>) {
+  return fetchAuditAlerts(params)
+}
+
+async function loadOverview() {
   loading.value = true
   try {
-    const [s, a, ar] = await Promise.all([
+    const [dashboardStats, archiveList] = await Promise.all([
       fetchAuditDashboard(),
-      fetchAuditAlerts({ pageNum: 1, pageSize: 50 }),
       fetchAuditArchives()
     ])
-    stats.value = s
-    alerts.value = a.records || []
-    archives.value = ar || []
-  } catch (e: any) {
+    stats.value = dashboardStats
+    archives.value = archiveList || []
+  } catch (err: unknown) {
     // 加载审计概览失败
-    showApiError(e, t('ops.audit.overview.loadFailed'))
+    showApiError(err, t('ops.audit.overview.loadFailed'))
   } finally {
     loading.value = false
   }
+}
+
+async function loadLatestIntegrity() {
+  try {
+    const latest = await fetchLatestAuditIntegrity()
+    if (latest) {
+      integrity.value = latest
+    }
+  } catch (err: unknown) {
+    logWarn('AuditOverview', '拉取最近一次防篡改校验快照失败，已降级忽略', err)
+  }
+}
+
+async function refreshAll() {
+  await Promise.all([
+    loadOverview(),
+    alertTableRef.value?.reload()
+  ])
 }
 
 async function onVerifyIntegrity() {
@@ -68,36 +152,110 @@ async function onVerifyIntegrity() {
       // 警告：检测到审计哈希链异常，请立即核查！
       ElMessage.error(t('ops.audit.overview.verifyTampered'))
     }
-  } catch (e: any) {
+  } catch (err: unknown) {
     // 哈希链校验失败
-    showApiError(e, t('ops.audit.overview.verifyFailed'))
+    showApiError(err, t('ops.audit.overview.verifyFailed'))
   } finally {
     verifying.value = false
   }
 }
 
 async function onRunArchive() {
+  const retentionDays = stats.value?.hotRetentionDays ?? 90
+  try {
+    // 将把超过 {days} 天热保留期的未归档审计记录转存为只读冷归档文件，是否立即执行？ / 确认执行冷热归档
+    await ElMessageBox.confirm(
+      t('ops.audit.overview.archiveConfirmMessage', { days: retentionDays }),
+      t('ops.audit.overview.archiveConfirmTitle'),
+      {
+        type: 'warning',
+        // 确认 / 取消
+        confirmButtonText: t('common.confirm'),
+        cancelButtonText: t('common.cancel')
+      }
+    )
+  } catch (err: unknown) {
+    if (isUserCancelError(err)) {
+      return
+    }
+    logWarn('AuditOverview', '打开归档确认对话框异常', err)
+    return
+  }
+
   archiving.value = true
   try {
-    await runAuditArchive(stats.value?.hotRetentionDays)
+    await runAuditArchive(retentionDays)
     // 冷热分离归档任务已执行完成
     ElMessage.success(t('ops.audit.overview.archiveSuccess'))
     archives.value = await fetchAuditArchives()
-  } catch (e: any) {
+  } catch (err: unknown) {
     // 触发归档失败
-    showApiError(e, t('ops.audit.overview.archiveFailed'))
+    showApiError(err, t('ops.audit.overview.archiveFailed'))
   } finally {
     archiving.value = false
   }
 }
 
-function jumpToTrace(traceId?: string | null) {
-  if (!traceId || traceId === 'N/A') return
-  router.push({ path: '/audit/agent-traces', query: { traceId } })
+async function onDownloadArchive(row: AuditArchiveLogItem) {
+  downloadingId.value = row.id
+  try {
+    const filename = extractArchiveFilename(row.archivePath)
+    await downloadAuditArchiveFile(row.id, filename !== '-' ? filename : undefined)
+    // 冷归档文件已开始下载
+    ElMessage.success(t('ops.audit.overview.downloadArchiveSuccess'))
+  } catch (err: unknown) {
+    // 下载冷归档文件失败
+    showApiError(err, t('ops.audit.overview.downloadArchiveFailed'))
+  } finally {
+    downloadingId.value = null
+  }
 }
 
-const { t } = useI18n()
-onMounted(loadAll)
+function extractArchiveFilename(path?: string | null): string {
+  if (!path || path.trim() === '' || path.trim() === '-') {
+    return '-'
+  }
+  const normalized = path.replace(/\\/g, '/')
+  const segments = normalized.split('/')
+  return segments[segments.length - 1] || '-'
+}
+
+function jumpToAlertSource(row: AuditAlertItem) {
+  if (!row.traceId || row.traceId === 'N/A') return
+  if (row.alertType === 'LOGIN_BRUTE_FORCE') {
+    router.push({ path: '/audit/login-logs', query: { traceId: row.traceId } })
+    return
+  }
+  router.push({ path: '/audit/agent-traces', query: { traceId: row.traceId } })
+}
+
+function drillToDataChanges() {
+  router.push({ path: '/audit/data-changes' })
+}
+
+function drillToAgentTraces(extraQuery?: Record<string, string>) {
+  router.push({ path: '/audit/agent-traces', query: extraQuery })
+}
+
+function drillToLoginLogs() {
+  const hasFailed = (stats.value?.todayFailedLogins ?? 0) > 0
+  router.push({
+    path: '/audit/login-logs',
+    query: hasFailed ? { status: 'FAILED' } : undefined
+  })
+}
+
+function focusOpenAlerts() {
+  activeTab.value = 'alerts'
+  alertQuery.status = 'OPEN'
+  alertQuery.alertType = ''
+  alertTableRef.value?.search()
+}
+
+onMounted(() => {
+  loadOverview()
+  loadLatestIntegrity()
+})
 </script>
 
 <template>
@@ -108,7 +266,7 @@ onMounted(loadAll)
       {{ t('ops.audit.overview.subtitle', { days: stats?.hotRetentionDays ?? 90 }) }}
     </template>
     <template #actions>
-      <AuthPermission perm="audit:alert:handle">
+      <AuthPermission perm="audit:policy:edit">
         <el-button plain :icon="Setting" @click="auditPolicyDialogRef?.open()">
           <!-- 告警与保留策略 -->
           {{ t('ops.audit.policy.openBtn') }}
@@ -127,38 +285,112 @@ onMounted(loadAll)
         </el-button>
       </AuthPermission>
       <!-- 刷新 -->
-      <el-button :icon="Refresh" :loading="loading" @click="loadAll">{{ t('common.refresh') }}</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="refreshAll">{{ t('common.refresh') }}</el-button>
     </template>
 
-    <!-- 统计卡片 -->
-    <div class="stat-grid">
-      <div class="stat-card">
+    <!-- 四大审计域核心统计卡片（支持点击下钻） -->
+    <div v-loading="loading" class="stat-grid">
+      <div class="stat-card is-clickable" @click="drillToDataChanges">
         <!-- 数据变更审计总量 -->
         <div class="stat-label">{{ t('ops.audit.overview.totalDataChanges') }}</div>
-        <div class="stat-value">{{ stats?.totalDataChanges ?? 0 }}</div>
+        <div class="stat-value">{{ (stats?.totalDataChanges ?? 0).toLocaleString() }}</div>
         <!-- 今日新增：{count} -->
         <div class="stat-sub">{{ t('ops.audit.overview.todayAdded', { count: stats?.todayDataChanges ?? 0 }) }}</div>
       </div>
-      <div class="stat-card">
+
+      <div class="stat-card is-clickable" @click="drillToAgentTraces()">
         <!-- Agent 执行轨迹总步数 -->
         <div class="stat-label">{{ t('ops.audit.overview.totalAgentSteps') }}</div>
-        <div class="stat-value">{{ stats?.totalAgentSteps ?? 0 }}</div>
-        <!-- 覆盖推理 / 工具 / 护栏 -->
-        <div class="stat-sub">{{ t('ops.audit.overview.agentStepsSub') }}</div>
+        <div class="stat-value">{{ (stats?.totalAgentSteps ?? 0).toLocaleString() }}</div>
+        <!-- 累计 Token {tokens} · 估算费用 ¥{cost} -->
+        <div class="stat-sub">
+          {{
+            t('ops.audit.overview.agentStepsSub', {
+              tokens: (stats?.totalTokens ?? 0).toLocaleString(),
+              cost: Number(stats?.totalEstimatedCost ?? 0).toFixed(4)
+            })
+          }}
+        </div>
       </div>
-      <div class="stat-card">
-        <!-- 累计 Token 消耗 -->
-        <div class="stat-label">{{ t('ops.audit.overview.totalTokens') }}</div>
-        <div class="stat-value">{{ (stats?.totalTokens ?? 0).toLocaleString() }}</div>
-        <!-- 估算费用：${cost} -->
-        <div class="stat-sub">{{ t('ops.audit.overview.estimatedCost', { cost: Number(stats?.totalEstimatedCost ?? 0).toFixed(4) }) }}</div>
+
+      <div
+        class="stat-card is-clickable"
+        :class="{ 'warn-card': (stats?.todayFailedLogins ?? 0) > 0 }"
+        @click="drillToLoginLogs"
+      >
+        <!-- 登录安全审计总量 -->
+        <div class="stat-label">{{ t('ops.audit.overview.totalLoginLogs') }}</div>
+        <div class="stat-value">{{ (stats?.totalLoginLogs ?? 0).toLocaleString() }}</div>
+        <!-- 今日登录 {today} · 失败 {failed} -->
+        <div class="stat-sub">
+          {{
+            t('ops.audit.overview.todayLoginSub', {
+              today: stats?.todayLoginLogs ?? 0,
+              failed: stats?.todayFailedLogins ?? 0
+            })
+          }}
+        </div>
       </div>
-      <div class="stat-card danger-card">
+
+      <div
+        class="stat-card is-clickable"
+        :class="{ 'danger-card': (stats?.openAlertCount ?? 0) > 0 || (stats?.highRiskOrBlockedCount ?? 0) > 0 }"
+        @click="focusOpenAlerts"
+      >
         <!-- 高危动作 / 安全拦截 -->
         <div class="stat-label">{{ t('ops.audit.overview.highRiskOrBlocked') }}</div>
-        <div class="stat-value">{{ stats?.highRiskOrBlockedCount ?? 0 }}</div>
-        <!-- 未处置告警：{count} -->
+        <div class="stat-value">{{ (stats?.highRiskOrBlockedCount ?? 0).toLocaleString() }}</div>
+        <!-- 待处置告警：{count} -->
         <div class="stat-sub">{{ t('ops.audit.overview.openAlerts', { count: stats?.openAlertCount ?? 0 }) }}</div>
+      </div>
+    </div>
+
+    <!-- 风险与步骤分布紧凑概览（支持点击下钻） -->
+    <div v-if="riskDistributionList.length > 0 || stepDistributionList.length > 0" class="dist-grid">
+      <div class="dist-card">
+        <!-- Agent 风险等级分布 -->
+        <div class="dist-title">{{ t('ops.audit.overview.riskDistributionTitle') }}</div>
+        <div v-if="riskDistributionList.length > 0" class="dist-list">
+          <div
+            v-for="item in riskDistributionList"
+            :key="item.key"
+            class="dist-row is-clickable"
+            @click="drillToAgentTraces({ riskLevel: item.key })"
+          >
+            <div class="dist-tag-col">
+              <BizDictTag code="audit_risk_level" :value="item.key" size="small" />
+            </div>
+            <div class="dist-bar-wrap">
+              <div class="dist-bar-fill" :style="{ width: `${Math.max(item.percent, 4)}%` }" />
+            </div>
+            <div class="dist-num">{{ item.count.toLocaleString() }} ({{ item.percent }}%)</div>
+          </div>
+        </div>
+        <!-- 暂无分布统计数据 -->
+        <div v-else class="dist-empty">{{ t('ops.audit.overview.distributionEmpty') }}</div>
+      </div>
+
+      <div class="dist-card">
+        <!-- Agent 执行步骤分布 -->
+        <div class="dist-title">{{ t('ops.audit.overview.stepDistributionTitle') }}</div>
+        <div v-if="stepDistributionList.length > 0" class="dist-list">
+          <div
+            v-for="item in stepDistributionList"
+            :key="item.key"
+            class="dist-row is-clickable"
+            @click="drillToAgentTraces({ stepType: item.key })"
+          >
+            <div class="dist-tag-col">
+              <BizDictTag code="audit_agent_event_type" :value="item.key" size="small" />
+            </div>
+            <div class="dist-bar-wrap">
+              <div class="dist-bar-fill is-step" :style="{ width: `${Math.max(item.percent, 4)}%` }" />
+            </div>
+            <div class="dist-num">{{ item.count.toLocaleString() }} ({{ item.percent }}%)</div>
+          </div>
+        </div>
+        <!-- 暂无分布统计数据 -->
+        <div v-else class="dist-empty">{{ t('ops.audit.overview.distributionEmpty') }}</div>
       </div>
     </div>
 
@@ -178,6 +410,8 @@ onMounted(loadAll)
           <span>{{ t('ops.audit.overview.dataChangeChain', { count: integrity.dataChangeChain.totalChecked, message: integrity.dataChangeChain.message }) }}</span>
           <!-- Agent 轨迹链：已检 {count} 条 — {message} -->
           <span>{{ t('ops.audit.overview.agentTraceChain', { count: integrity.agentTraceChain.totalChecked, message: integrity.agentTraceChain.message }) }}</span>
+          <!-- 最近校验时间：{time} -->
+          <span v-if="integrity.verifiedAt">{{ t('ops.audit.overview.integrityVerifiedAt', { time: formatDateTime(integrity.verifiedAt) }) }}</span>
         </div>
       </template>
     </el-alert>
@@ -187,17 +421,49 @@ onMounted(loadAll)
       <el-tabs v-model="activeTab" class="audit-tabs">
         <el-tab-pane name="alerts">
           <template #label>
-            <!-- 实时异常告警 ({count}) -->
-            <span class="tab-label"><el-icon><Warning /></el-icon> {{ t('ops.audit.overview.tabAlerts', { count: alerts.length }) }}</span>
+            <!-- 实时异常告警 -->
+            <span class="tab-label">
+              <el-icon><Warning /></el-icon>
+              <span>{{ t('ops.audit.overview.tabAlerts') }}</span>
+              <el-tag
+                v-if="(stats?.openAlertCount ?? 0) > 0"
+                type="danger"
+                size="small"
+                round
+                effect="dark"
+              >
+                {{ stats?.openAlertCount }}
+              </el-tag>
+            </span>
           </template>
+          <!-- 加载实时异常告警失败 -->
           <CudxTable
-            :data="alerts"
-            :loading="loading"
-            :pagination="false"
-            :show-search-actions="false"
+            ref="alertTableRef"
+            :request="loadAlerts"
+            :query="alertQuery"
             stripe
             row-key="id"
+            :error-message="t('ops.audit.overview.loadAlertsFailed')"
           >
+            <template #search="{ search }">
+              <!-- 处置状态 -->
+              <BizDictSelect
+                v-model="alertQuery.status"
+                code="audit_alert_status"
+                :placeholder="t('ops.audit.overview.filterAlertStatus')"
+                style="width: 140px"
+                @change="search"
+              />
+              <!-- 告警类型 -->
+              <BizDictSelect
+                v-model="alertQuery.alertType"
+                code="audit_alert_type"
+                :placeholder="t('ops.audit.overview.filterAlertType')"
+                style="width: 180px"
+                @change="search"
+              />
+            </template>
+
             <!-- 触发时间 -->
             <el-table-column prop="createdAt" :label="t('ops.audit.overview.colTriggerTime')" width="170">
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
@@ -209,7 +475,11 @@ onMounted(loadAll)
               </template>
             </el-table-column>
             <!-- 告警类型 -->
-            <el-table-column prop="alertType" :label="t('ops.audit.overview.colAlertType')" width="180" />
+            <el-table-column prop="alertType" :label="t('ops.audit.overview.colAlertType')" width="150">
+              <template #default="{ row }">
+                <BizDictTag code="audit_alert_type" :value="row.alertType" />
+              </template>
+            </el-table-column>
             <!-- 标题 -->
             <el-table-column prop="title" :label="t('ops.audit.overview.colTitle')" min-width="180" show-overflow-tooltip />
             <!-- 详情 -->
@@ -220,7 +490,7 @@ onMounted(loadAll)
                 <el-link
                   v-if="row.traceId && row.traceId !== 'N/A'"
                   type="primary"
-                  @click="jumpToTrace(row.traceId)"
+                  @click="jumpToAlertSource(row)"
                 >
                   {{ row.traceId }}
                 </el-link>
@@ -270,17 +540,30 @@ onMounted(loadAll)
               <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
             </el-table-column>
             <!-- 审计类型 -->
-            <el-table-column prop="auditType" :label="t('ops.audit.overview.colAuditType')" width="140" />
+            <el-table-column prop="auditType" :label="t('ops.audit.overview.colAuditType')" width="150">
+              <template #default="{ row }">
+                <BizDictTag code="audit_archive_category" :value="row.auditType" />
+              </template>
+            </el-table-column>
             <!-- 截止时间 -->
             <el-table-column prop="cutoffTime" :label="t('ops.audit.overview.colCutoffTime')" width="170">
               <template #default="{ row }">{{ formatDateTime(row.cutoffTime) }}</template>
             </el-table-column>
             <!-- 归档条数 -->
             <el-table-column prop="recordCount" :label="t('ops.audit.overview.colRecordCount')" width="100" />
-            <!-- 冷存储路径 -->
-            <el-table-column prop="archivePath" :label="t('ops.audit.overview.colArchivePath')" min-width="240" show-overflow-tooltip />
+            <!-- 归档文件 -->
+            <el-table-column prop="archivePath" :label="t('ops.audit.overview.colArchiveFile')" min-width="240" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span>{{ extractArchiveFilename(row.archivePath) }}</span>
+              </template>
+            </el-table-column>
             <!-- 文件 SHA-256 摘要 -->
-            <el-table-column prop="fileSha256" :label="t('ops.audit.overview.colFileSha256')" min-width="200" show-overflow-tooltip />
+            <el-table-column prop="fileSha256" :label="t('ops.audit.overview.colFileSha256')" min-width="200" show-overflow-tooltip>
+              <template #default="{ row }">
+                <CudxCopyText v-if="row.fileSha256 && row.fileSha256 !== '-'" :text="row.fileSha256" />
+                <span v-else>-</span>
+              </template>
+            </el-table-column>
             <!-- 触发人 -->
             <el-table-column prop="triggeredBy" :label="t('ops.audit.overview.colTriggeredBy')" width="120" show-overflow-tooltip />
             <!-- 状态 -->
@@ -289,13 +572,33 @@ onMounted(loadAll)
                 <BizDictTag code="audit_archive_status" :value="row.status" />
               </template>
             </el-table-column>
+            <!-- 操作 -->
+            <el-table-column :label="t('common.actions')" width="110" fixed="right">
+              <template #default="{ row }">
+                <AuthPermission perm="audit:export">
+                  <el-button
+                    v-if="row.status === 'SUCCESS'"
+                    type="primary"
+                    link
+                    size="small"
+                    :icon="Download"
+                    :loading="downloadingId === row.id"
+                    @click="onDownloadArchive(row)"
+                  >
+                    <!-- 下载 -->
+                    {{ t('ops.audit.overview.downloadArchive') }}
+                  </el-button>
+                  <span v-else class="muted-text">-</span>
+                </AuthPermission>
+              </template>
+            </el-table-column>
           </CudxTable>
         </el-tab-pane>
       </el-tabs>
     </div>
 
-    <AlertHandleDialog ref="alertHandleDialogRef" @submitted="loadAll" />
-    <AuditPolicyDialog ref="auditPolicyDialogRef" @saved="loadAll" />
+    <AlertHandleDialog ref="alertHandleDialogRef" @submitted="refreshAll" />
+    <AuditPolicyDialog ref="auditPolicyDialogRef" @saved="loadOverview" />
   </CudxPage>
 </template>
 
@@ -311,6 +614,18 @@ onMounted(loadAll)
   border: 1px solid var(--cudx-border-color);
   border-radius: 6px;
   padding: 14px 16px;
+  transition: border-color 0.2s ease, transform 0.15s ease;
+}
+.stat-card.is-clickable {
+  cursor: pointer;
+}
+.stat-card.is-clickable:hover {
+  border-color: var(--el-color-primary);
+  transform: translateY(-1px);
+}
+.warn-card {
+  border-color: var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
 }
 .danger-card {
   border-color: var(--cudx-danger-border);
@@ -329,13 +644,85 @@ onMounted(loadAll)
 .stat-sub {
   font-size: 12px;
   color: var(--cudx-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dist-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  flex-shrink: 0;
+}
+.dist-card {
+  background: var(--cudx-bg-subtle);
+  border: 1px solid var(--cudx-border-color);
+  border-radius: 6px;
+  padding: 10px 14px;
+}
+.dist-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cudx-text-primary);
+  margin-bottom: 8px;
+}
+.dist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dist-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background-color 0.15s ease;
+}
+.dist-row.is-clickable {
+  cursor: pointer;
+}
+.dist-row.is-clickable:hover {
+  background: var(--el-fill-color-light);
+}
+.dist-tag-col {
+  width: 112px;
+  flex-shrink: 0;
+}
+.dist-bar-wrap {
+  flex: 1;
+  height: 6px;
+  background: var(--el-fill-color-darker);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.dist-bar-fill {
+  height: 100%;
+  background: var(--el-color-danger);
+  border-radius: 3px;
+}
+.dist-bar-fill.is-step {
+  background: var(--el-color-primary);
+}
+.dist-num {
+  width: 96px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--cudx-text-muted);
+  flex-shrink: 0;
+}
+.dist-empty {
+  font-size: 12px;
+  color: var(--cudx-text-placeholder);
+  padding: 6px 0;
 }
 .integrity-banner {
   flex-shrink: 0;
 }
 .integrity-detail {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 16px;
   font-size: 12px;
 }
 .table-section {
@@ -360,10 +747,18 @@ onMounted(loadAll)
 .tab-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 .muted-text {
   color: var(--cudx-text-placeholder);
   font-size: 12px;
+}
+@media (max-width: 1200px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dist-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

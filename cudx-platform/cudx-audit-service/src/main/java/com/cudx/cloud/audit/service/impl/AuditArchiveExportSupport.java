@@ -8,6 +8,7 @@ import com.cudx.cloud.audit.entity.AuditDataChangeEntity;
 import com.cudx.cloud.audit.entity.AuditLoginLogEntity;
 import com.cudx.cloud.audit.enums.AuditArchiveStatus;
 import com.cudx.cloud.audit.enums.AuditCategory;
+import com.cudx.cloud.audit.enums.AuditErrorCode;
 import com.cudx.cloud.audit.enums.AuditExportFormat;
 import com.cudx.cloud.audit.mapper.AuditAgentTraceMapper;
 import com.cudx.cloud.audit.mapper.AuditArchiveLogMapper;
@@ -16,6 +17,7 @@ import com.cudx.cloud.audit.mapper.AuditLoginLogMapper;
 import com.cudx.cloud.audit.service.AuditPolicyService;
 import com.cudx.cloud.audit.service.AuditService;
 import com.cudx.cloud.common.audit.AuditHashUtil;
+import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.export.core.ExcelExporter;
@@ -183,6 +185,49 @@ public class AuditArchiveExportSupport {
         logs.add(archiveAgentTracesBefore(tenantId, cutoff, operator));
         logs.add(archiveLoginLogsBefore(tenantId, cutoff, operator));
         return logs;
+    }
+
+    /**
+     * 受控下载指定批次的冷归档 JSONL 文件，强制校验租户归属、归档状态与目录安全边界。
+     *
+     * @param archiveId 归档批次记录 ID
+     * @return 归档文件载荷
+     */
+    public AuditService.ExportPayload downloadArchive(UUID archiveId) {
+        String tenantId = UserContextHolder.tenantIdOrDefault();
+        AuditArchiveLogEntity record = archiveLogMapper.selectOne(
+                new LambdaQueryWrapper<AuditArchiveLogEntity>()
+                        .eq(AuditArchiveLogEntity::getId, archiveId)
+                        .eq(AuditArchiveLogEntity::getTenantId, tenantId)
+        );
+        if (record == null) {
+            // 归档记录不存在
+            throw BusinessException.of(AuditErrorCode.ARCHIVE_NOT_FOUND);
+        }
+        String rawPath = record.getArchivePath();
+        if (!AuditArchiveStatus.SUCCESS.name().equals(record.getStatus())
+                || rawPath == null || rawPath.isBlank() || "-".equals(rawPath.trim())) {
+            // 归档文件不可用或尚未生成
+            throw BusinessException.of(AuditErrorCode.ARCHIVE_FILE_UNAVAILABLE);
+        }
+        Path baseDir = Path.of(archiveDir).toAbsolutePath().normalize();
+        Path filePath = Path.of(rawPath).toAbsolutePath().normalize();
+        // 防路径穿越：归档文件必须严格位于受控归档目录内
+        if (!filePath.startsWith(baseDir) || !Files.isRegularFile(filePath)) {
+            // 归档文件不可用或尚未生成
+            throw BusinessException.of(AuditErrorCode.ARCHIVE_FILE_UNAVAILABLE);
+        }
+        try {
+            byte[] content = Files.readAllBytes(filePath);
+            String filename = filePath.getFileName() != null
+                    ? filePath.getFileName().toString()
+                    : "audit-archive-" + archiveId + ".jsonl";
+            return new AuditService.ExportPayload(filename, "application/x-ndjson;charset=UTF-8", content);
+        } catch (IOException ex) {
+            log.warn("读取审计冷归档文件失败: archiveId={}, reason={}", archiveId, ex.getMessage(), ex);
+            // 归档文件不可用或尚未生成
+            throw BusinessException.of(AuditErrorCode.ARCHIVE_FILE_UNAVAILABLE);
+        }
     }
 
     /**
