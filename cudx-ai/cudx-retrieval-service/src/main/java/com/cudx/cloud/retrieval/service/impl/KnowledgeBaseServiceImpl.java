@@ -223,6 +223,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .eq(KnowledgeBaseEntity::getTenantId, ctx.tenantId())
                 .set(KnowledgeBaseEntity::getUpdatedAt, OffsetDateTime.now());
         if (cmd.embeddingModelId() != null) {
+            // 在同一条更新中比较数据库当前模型，切换时清空旧维度，重复保存时保留并发回填结果。
+            uw.setSql("embedding_dim = CASE WHEN embedding_model_id IS DISTINCT FROM {0} THEN NULL ELSE embedding_dim END",
+                    cmd.embeddingModelId());
             uw.set(KnowledgeBaseEntity::getEmbeddingModelId, cmd.embeddingModelId());
         }
         if (cmd.rerankModelId() != null) {

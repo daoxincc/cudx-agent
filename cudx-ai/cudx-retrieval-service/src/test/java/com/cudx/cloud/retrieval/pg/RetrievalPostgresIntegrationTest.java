@@ -1,11 +1,18 @@
 package com.cudx.cloud.retrieval.pg;
 
+import com.cudx.cloud.api.file.client.FileBizRelationClient;
+import com.cudx.cloud.common.security.DataScopeType;
+import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
+import com.cudx.cloud.retrieval.pipeline.IngestionPipeline;
+import com.cudx.cloud.retrieval.pipeline.RetrievalPipeline;
+import com.cudx.cloud.retrieval.service.KnowledgeBaseService;
+import com.cudx.cloud.retrieval.service.impl.KnowledgeBaseServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -13,7 +20,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +42,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -51,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *    且 JSONB 列显式转文本不泄漏 {@code PGobject}。
  */
 @ExtendWith(RetrievalPostgresEnvAvailableCondition.class)
+@Import(KnowledgeBaseServiceImpl.class)
 @SpringBootTest(
         classes = RetrievalPgTestApplication.class,
         properties = {
@@ -72,6 +84,18 @@ class RetrievalPostgresIntegrationTest {
 
     @Autowired
     private KnowledgeBaseMapper knowledgeBaseMapper;
+
+    @Autowired
+    private KnowledgeBaseService knowledgeBaseService;
+
+    @MockitoBean
+    private IngestionPipeline ingestionPipeline;
+
+    @MockitoBean
+    private RetrievalPipeline retrievalPipeline;
+
+    @MockitoBean
+    private FileBizRelationClient fileBizRelationClient;
 
     @Autowired
     private DocumentChunkMapper chunkMapper;
@@ -200,6 +224,7 @@ class RetrievalPostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        assertTrue(AopUtils.isAopProxy(knowledgeBaseService));
         cleanTestData();
     }
 
@@ -310,8 +335,7 @@ class RetrievalPostgresIntegrationTest {
         try (var executor = UserContextHolder.wrapExecutor(Executors.newVirtualThreadPerTaskExecutor())) {
             var pending = transactionTemplate.execute(first -> {
                 if (changeModel) {
-                    assertEquals(1, jdbcTemplate.update(
-                            "UPDATE retrieval.knowledge_base SET embedding_model_id = ? WHERE id = ?", newModel, kbId));
+                    switchModel(kbId, newModel);
                 } else {
                     assertEquals(1, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, snapshot, 768));
                 }
@@ -339,6 +363,42 @@ class RetrievalPostgresIntegrationTest {
         } else {
             assertEquals(rollback ? 512 : 768, stored.getEmbeddingDim());
         }
+    }
+
+    /** 切换模型须清空旧维度，重复保存相同模型时保留已经探测的维度。 */
+    @Test
+    void modelChangeInvalidatesOnlyPreviousDimension() {
+        UUID kbId = insertKb(TENANT_A, "切换模型", "{}", "{}");
+        UUID modelId = UuidV7Util.nextId();
+        var initial = new KnowledgeBaseMapper.EmbeddingSnapshot(null, null);
+        assertEquals(1, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, initial, 768));
+        switchModel(kbId, modelId);
+        KnowledgeBaseEntity changed = knowledgeBaseMapper.selectById(kbId);
+        assertEquals(modelId, changed.getEmbeddingModelId());
+        assertNull(changed.getEmbeddingDim());
+        assertEquals(0, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, initial, 768));
+        var current = new KnowledgeBaseMapper.EmbeddingSnapshot(modelId, null);
+        assertEquals(1, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, current, 512));
+        switchModel(kbId, modelId);
+        assertEquals(512, knowledgeBaseMapper.selectById(kbId).getEmbeddingDim());
+    }
+
+    /**
+     * 由知识库所属组织的创建人通过配置服务更新向量模型。
+     *
+     * @param kbId 知识库标识
+     * @param modelId 目标模型标识
+     */
+    private void switchModel(UUID kbId, UUID modelId) {
+        String orgId = knowledgeBaseMapper.selectById(kbId).getOrgId().toString();
+        var owner = new UserContext("u-owner", "owner", TENANT_A, Set.of(), Set.of(), false,
+                orgId, null, DataScopeType.SELF, Set.of(orgId));
+        var command = new KnowledgeBaseService.UpdateKbConfigCommand(
+                modelId, null, null, null, null, null, null, null);
+        UserContextHolder.runWith(owner, () -> {
+            knowledgeBaseService.updateKnowledgeBaseConfig(kbId, command);
+            return null;
+        });
     }
 
     private UUID insertKb(String tenantId, String name, String ingestionConfig, String retrievalConfig) {
