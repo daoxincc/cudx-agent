@@ -183,7 +183,8 @@ async function handleWithdraw(row: WorkflowInstance) {
         <el-tab-pane :label="t('workflow.tasks.tabCc')" name="CC" />
       </el-tabs>
 
-      <!-- 加载审批任务失败 -->
+      <!-- Tab 内容区：待我审批 / 我已处理 审批任务列表 -->
+      <!-- i18n(error-message): 加载审批任务失败 -->
       <CudxTable
         v-if="activeTab === 'TODO' || activeTab === 'DONE'"
         ref="taskTableRef"
@@ -233,7 +234,8 @@ async function handleWithdraw(row: WorkflowInstance) {
         </el-table-column>
       </CudxTable>
 
-      <!-- 加载我发起的流程失败 -->
+      <!-- Tab 内容区：我发起的流程列表 -->
+      <!-- i18n(error-message): 加载我发起的流程失败 -->
       <CudxTable
         v-else-if="activeTab === 'STARTED'"
         ref="startedTableRef"
@@ -281,7 +283,8 @@ async function handleWithdraw(row: WorkflowInstance) {
           </template>
         </el-table-column>
       </CudxTable>
-      <!-- 加载抄送记录失败 -->
+      <!-- Tab 内容区：抄送我的流程列表 -->
+      <!-- i18n(error-message): 加载抄送记录失败 -->
       <CudxTable
         v-else
         ref="ccTableRef"

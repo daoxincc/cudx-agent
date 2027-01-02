@@ -434,7 +434,8 @@ html.dark .el-table {
   --el-messagebox-title-color: var(--el-text-color-primary);
   --el-messagebox-content-color: var(--el-text-color-regular);
   border-radius: var(--cudx-radius-dialog);
-  max-width: calc(100vw - 24px);
+  /* Element Plus 原生使用 width: 100% + max-width: var(--el-messagebox-width) 控制宽度，须用 min() 保留默认 420px 上限并兼容窄屏 */
+  max-width: min(var(--el-messagebox-width, 420px), calc(100vw - 24px));
 }
 
 /* 暗色模式 Markdown / 表格 / 代码微调 */

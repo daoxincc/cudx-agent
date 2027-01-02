@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useDictStore } from '@/stores/dict'
+import { logWarn } from '@/utils/errorLog'
 import type { DictOptionVO } from '@/api/dict'
 
 defineOptions({
@@ -36,11 +37,18 @@ watch(
   () => props.code,
   (code) => {
     if (code) {
-      dictStore.ensureDict(code)
+      void dictStore.ensureDict(code).catch((err: unknown) => {
+        logWarn('BizDictTag', `加载字典 [${code}] 失败，已回退展示原始值`, err)
+      })
     }
   },
   { immediate: true }
 )
+
+const isWaitingDict = computed(() => {
+  if (!props.code) return false
+  return !dictStore.hasLoaded(props.code) && dictStore.isLoading(props.code)
+})
 
 interface ResolvedTag {
   label: string
@@ -92,6 +100,15 @@ const resolvedTags = computed<ResolvedTag[]>(() => {
 
 <template>
   <span v-if="resolvedTags.length === 0" class="biz-dict-empty">{{ emptyText }}</span>
+  <span v-else-if="isWaitingDict" class="biz-dict-tags" aria-busy="true">
+    <span
+      v-for="(_, idx) in resolvedTags"
+      :key="idx"
+      class="biz-dict-skeleton"
+      :class="`is-${size}`"
+      aria-hidden="true"
+    />
+  </span>
   <span v-else class="biz-dict-tags">
     <el-tag
       v-for="(tag, idx) in resolvedTags"
@@ -114,6 +131,26 @@ const resolvedTags = computed<ResolvedTag[]>(() => {
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
+}
+
+.biz-dict-skeleton {
+  display: inline-block;
+  width: 52px;
+  height: 20px;
+  border-radius: var(--el-border-radius-base, 4px);
+  background: var(--el-fill-color-light, #f5f7fa);
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  vertical-align: middle;
+}
+
+.biz-dict-skeleton.is-default {
+  height: 24px;
+  width: 58px;
+}
+
+.biz-dict-skeleton.is-large {
+  height: 32px;
+  width: 66px;
 }
 
 .biz-dict-empty {

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, onMounted, onUnmounted, onUpdated } from 'vue'
+import { defineComponent, h, nextTick, onMounted, onUnmounted, onUpdated } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import BizDictTag from '@/components/BizDictTag.vue'
 import { useDictStore } from '@/stores/dict'
-import type { DictOptionVO } from '@/api/dict'
+import { dictApi, type DictOptionVO } from '@/api/dict'
 
 vi.mock('@/api/dict', () => ({
   dictApi: {
@@ -69,6 +69,8 @@ function seedDict() {
 
 describe('BizDictTag', () => {
   beforeEach(() => {
+    window.sessionStorage.clear()
+    vi.clearAllMocks()
     setActivePinia(createPinia())
     seedDict()
   })
@@ -148,5 +150,75 @@ describe('BizDictTag', () => {
 
     expect(wrapper.find('.biz-dict-empty').text()).toBe('--')
     expect(wrapper.findAll('.stub-el-tag')).toHaveLength(0)
+  })
+
+  it('renders skeleton placeholder instead of raw code while cold dictionary is loading, then transitions to label', async () => {
+    let resolveFetch!: (items: DictOptionVO[]) => void
+    vi.mocked(dictApi.getActiveData).mockImplementationOnce(
+      () =>
+        new Promise<DictOptionVO[]>((resolve) => {
+          resolveFetch = resolve
+        })
+    )
+
+    const { StubElTag } = createTrackingElTag()
+    const wrapper = mount(BizDictTag, {
+      props: {
+        code: 'cold_status',
+        value: 'INDEXED'
+      },
+      global: {
+        stubs: {
+          'el-tag': StubElTag
+        }
+      }
+    })
+
+    // 字典尚未返回前显示中性占位骨架，不闪烁原始英文码
+    expect(wrapper.findAll('.biz-dict-skeleton')).toHaveLength(1)
+    expect(wrapper.findAll('.stub-el-tag')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('INDEXED')
+
+    await Promise.resolve()
+    resolveFetch([
+      {
+        dictCode: 'cold_status',
+        label: '已索引',
+        value: 'INDEXED',
+        tagType: 'success',
+        cssClass: '',
+        isDefault: false,
+        sortOrder: 1
+      }
+    ])
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+
+    expect(wrapper.findAll('.biz-dict-skeleton')).toHaveLength(0)
+    expect(wrapper.find('.stub-el-tag').text()).toBe('已索引')
+    expect(wrapper.find('.stub-el-tag').attributes('data-type')).toBe('success')
+  })
+
+  it('falls back to raw value when cold dictionary request fails', async () => {
+    vi.mocked(dictApi.getActiveData).mockRejectedValueOnce(new Error('network error'))
+
+    const { StubElTag } = createTrackingElTag()
+    const wrapper = mount(BizDictTag, {
+      props: {
+        code: 'broken_status',
+        value: 'RAW_CODE'
+      },
+      global: {
+        stubs: {
+          'el-tag': StubElTag
+        }
+      }
+    })
+
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+
+    expect(wrapper.findAll('.biz-dict-skeleton')).toHaveLength(0)
+    expect(wrapper.find('.stub-el-tag').text()).toBe('RAW_CODE')
   })
 })
