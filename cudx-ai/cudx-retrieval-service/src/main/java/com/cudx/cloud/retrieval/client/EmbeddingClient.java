@@ -174,6 +174,13 @@ public class EmbeddingClient {
         }
         ModelRuntimeConfig runtimeConfig = resolveEmbeddingConfig(embeddingModelId, tenantId);
         List<String> results = new ArrayList<>(Collections.nCopies(texts.size(), null));
+        // 显式绑定无法解析时保留输入位置，避免把备用模型的向量标成指定模型。
+        if (embeddingModelId != null && (runtimeConfig == null
+                || !embeddingModelId.equals(runtimeConfig.modelDefinitionId())
+                || runtimeConfig.modelType() != ModelType.EMBEDDING)) {
+            log.warn("指定向量模型配置不可用，跳过向量化：tenantId={}, modelId={}", tenantId, embeddingModelId);
+            return new BatchEmbeddingResult(results, null);
+        }
         Integer detectedDim = null;
         for (int start = 0; start < texts.size(); start += RagConstants.EMBEDDING_BATCH_SIZE) {
             int end = Math.min(texts.size(), start + RagConstants.EMBEDDING_BATCH_SIZE);
@@ -232,7 +239,7 @@ public class EmbeddingClient {
             modelConfigCache.put(key, new CachedModelConfig(cfg, now + RagConstants.MODEL_CONFIG_CACHE_TTL_MS));
             return cfg;
         } catch (Exception ex) {
-            log.debug("动态解析向量模型失败，将回退至默认向量服务: tenantId={}, modelId={}, reason={}",
+            log.debug("动态解析向量模型失败： tenantId={}, modelId={}, reason={}",
                     tenantId, embeddingModelId, ex.getMessage());
             modelConfigCache.put(key, new CachedModelConfig(null, now + RagConstants.MODEL_CONFIG_FAIL_CACHE_TTL_MS));
             return null;

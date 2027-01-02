@@ -7,6 +7,7 @@ import com.cudx.cloud.api.admin.enums.ModelProviderType;
 import com.cudx.cloud.api.admin.enums.ModelType;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -120,6 +121,32 @@ class EmbeddingAndRerankClientTest {
         var result = client.embedBatchWithDimension(List.of("a"), id, "t1");
         assertEquals(2, result.dimension());
         assertEquals(List.of("[2,3]"), result.vectors());
+    }
+
+    /** 显式模型解析异常不能借用默认模型生成查询和入库向量。 */
+    @Test
+    void unavailableExplicitModelPreservesEmptyPositions() {
+        var client = new EmbeddingClient(platformAdminClient, baseUrl, "fallback");
+        UUID id = UuidV7Util.nextId();
+        when(platformAdminClient.getRuntimeConfig(id, "t1")).thenThrow(new IllegalStateException("offline"));
+        var batch = client.embedBatchWithDimension(List.of("a", "b"), id, "t1");
+        assertNull(batch.dimension());
+        assertEquals(2, batch.vectors().size());
+        assertNull(batch.vectors().getFirst());
+        assertNull(batch.vectors().getLast());
+        assertNull(client.embedQueryWithDimension("a", id, "t1").vectorLiteral());
+        verify(platformAdminClient, times(1)).getRuntimeConfig(id, "t1");
+    }
+
+    /** 即使接口返回成功，也不能将其他模型的响应归入本次请求。 */
+    @Test
+    void rejectMismatchedExplicitModel() {
+        var client = new EmbeddingClient(platformAdminClient, baseUrl, "fallback");
+        UUID id = UuidV7Util.nextId();
+        when(platformAdminClient.getRuntimeConfig(id, "t1")).thenReturn(R.ok(
+                runtimeCfg(UuidV7Util.nextId(), ModelProviderType.OPENAI_COMPATIBLE, ModelType.EMBEDDING,
+                        baseUrl, "test", "other")));
+        assertNull(client.embedQueryWithDimension("a", id, "t1").vectorLiteral());
     }
 
     @Test
