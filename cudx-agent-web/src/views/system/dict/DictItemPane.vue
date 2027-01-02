@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus, Search } from '@element-plus/icons-vue'
 import { dictApi, type DictItemEntity, type DictTypeItem } from '@/api/dict'
@@ -58,13 +58,24 @@ function resolveTagType(val?: string) {
   return undefined
 }
 
-function reload(resetFilter = false) {
+async function reload(resetFilter = false) {
   if (resetFilter) {
     query.keyword = ''
     query.status = ''
   }
+  await nextTick()
   return tableRef.value?.reload()
 }
+
+// 监听选中字典类型变化：在 props 同步且 DOM 更新后自动加载对应字典项，避免父组件同步调用 reload 读到旧 props
+watch(
+  () => props.selectedType?.dictCode,
+  (nextCode, prevCode) => {
+    if (!nextCode && !prevCode) return
+    void reload(Boolean(nextCode))
+  },
+  { flush: 'post', immediate: true }
+)
 
 defineExpose({ reload, loading })
 </script>

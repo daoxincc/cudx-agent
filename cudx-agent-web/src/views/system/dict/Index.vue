@@ -35,23 +35,22 @@ const pendingSelectCode = shallowRef<string | undefined>(undefined)
 
 function handleTypesLoaded(rows: DictTypeItem[]) {
   loadedTypes.value = rows
-  const targetCode = pendingSelectCode.value ?? selectedType.value?.dictCode
+  const prevCode = selectedType.value?.dictCode
+  const targetCode = pendingSelectCode.value ?? prevCode
   pendingSelectCode.value = undefined
   const matched = targetCode ? rows.find((item) => item.dictCode === targetCode) : undefined
-  if (matched) {
-    selectedType.value = matched
-  } else if (rows.length > 0) {
-    selectedType.value = rows[0]
-  } else {
-    selectedType.value = null
+  const nextType = matched ?? (rows.length > 0 ? rows[0] : null)
+  selectedType.value = nextType
+  // 若选中字典类型编码未变（如原地刷新列表或增删改当前类型下的字典项），显式刷新右侧字典项并保留筛选条件；
+  // 若选中类型发生变化（含初始化默认选中、切换类型或列表清空），由 DictItemPane 内部 watch 在 props 同步后自动刷新。
+  if (nextType && prevCode === nextType.dictCode) {
+    void itemPaneRef.value?.reload()
   }
-  void itemPaneRef.value?.reload()
 }
 
 function onSelectType(row: DictTypeItem | null) {
   if (!row || selectedType.value?.id === row.id) return
   selectedType.value = row
-  void itemPaneRef.value?.reload(true)
 }
 
 function onSelectTypeById(typeId: string) {
