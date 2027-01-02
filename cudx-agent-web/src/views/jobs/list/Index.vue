@@ -22,9 +22,12 @@ import JobForm from './Form.vue'
 import TriggerDialog from './TriggerDialog.vue'
 import { jobApi, type ExecutorServiceItem, type JobInfoItem } from '@/api/job'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 import { canUseJobHandler } from './handlerAccess'
 
 defineOptions({ name: 'JobListView' })
+
+useDict('job_group', 'job_status', 'job_executor_type', 'job_schedule_type')
 
 const router = useRouter()
 const tableRef = ref<CudxTableInstance<JobInfoItem> | null>(null)

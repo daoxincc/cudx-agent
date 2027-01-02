@@ -7,6 +7,7 @@ import { modelApi, type ModelDefinition, type ModelProvider } from '@/api/model'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import { useAuthStore } from '@/stores/auth'
+import { useDict } from '@/composables/useDict'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
@@ -17,6 +18,8 @@ import ModelForm from './ModelForm.vue'
 import SyncModelsDialog from './SyncModelsDialog.vue'
 
 defineOptions({ name: 'ModelsView' })
+
+useDict('ai_provider_type', 'ai_provider_health_status', 'ai_model_type')
 
 const authStore = useAuthStore()
 const loading = ref(false)

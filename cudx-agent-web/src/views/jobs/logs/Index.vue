@@ -15,8 +15,11 @@ import DetailDrawer from './DetailDrawer.vue'
 import CleanDialog from './CleanDialog.vue'
 import { jobApi, type JobLogItem } from '@/api/job'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 
 defineOptions({ name: 'JobLogsView' })
+
+useDict('job_trigger_type', 'job_trigger_status', 'job_exec_status')
 
 const route = useRoute()
 const tableRef = ref<CudxTableInstance<JobLogItem> | null>(null)

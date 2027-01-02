@@ -102,13 +102,6 @@ const { t } = useI18n()
   </el-form-item>
   <!-- 超时自动动作 -->
   <el-form-item v-if="config.timeoutHours > 0" :label="t('workflow.nodeConfig.approval.timeoutActionLabel')">
-    <el-select v-model="config.timeoutAction" style="width: 100%">
-      <!-- 发送催办站内信 -->
-      <el-option :label="t('workflow.nodeConfig.approval.timeoutRemind')" value="REMIND" />
-      <!-- 超时自动通过 -->
-      <el-option :label="t('workflow.nodeConfig.approval.timeoutAutoApprove')" value="AUTO_APPROVE" />
-      <!-- 超时自动驳回 -->
-      <el-option :label="t('workflow.nodeConfig.approval.timeoutAutoReject')" value="AUTO_REJECT" />
-    </el-select>
+    <BizDictSelect v-model="config.timeoutAction" code="wf_timeout_action" style="width: 100%" />
   </el-form-item>
 </template>

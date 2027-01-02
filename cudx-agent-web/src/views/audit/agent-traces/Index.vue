@@ -30,6 +30,7 @@ import {
 } from '@/api/audit'
 import { formatDateTime } from '@/utils/date'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 import {
   formatCostCny,
   formatLatency,
@@ -44,6 +45,7 @@ import {
 defineOptions({ name: 'AuditAgentTracesView' })
 
 const { t } = useI18n()
+useDict('audit_agent_event_type', 'audit_risk_level', 'audit_trace_status')
 const route = useRoute()
 const router = useRouter()
 

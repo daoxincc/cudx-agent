@@ -10,6 +10,7 @@ import {
 } from '@/api/integration'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
+import { useDict } from '@/composables/useDict'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
@@ -22,6 +23,8 @@ import EndpointFormDrawer from './EndpointFormDrawer.vue'
 import EndpointDebugDrawer from './EndpointDebugDrawer.vue'
 
 defineOptions({ name: 'IntegrationManageView' })
+
+useDict('integration_protocol', 'integration_http_method', 'integration_status')
 
 const systems = ref<IntegrationSystem[]>([])
 const systemsLoading = shallowRef(false)

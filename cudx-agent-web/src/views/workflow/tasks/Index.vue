@@ -13,7 +13,7 @@ import {
 import { showApiError } from '@/utils/http'
 import { logWarn } from '@/utils/errorLog'
 import { formatDateTime } from '@/utils/date'
-import { getWorkflowStatusLabel, getWorkflowStatusTagType } from '@/utils/workflowStatus'
+import { useDict } from '@/composables/useDict'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
@@ -34,6 +34,7 @@ function resolveTabFromQuery(rawTab: unknown): WorkflowTasksTab | null {
 }
 
 const { t } = useI18n()
+useDict('wf_instance_status', 'wf_task_status')
 const route = useRoute()
 const activeTab = ref<WorkflowTasksTab>(resolveTabFromQuery(route.query.tab) ?? 'TODO')
 const taskTableRef = ref<CudxTableInstance<WorkflowTask> | null>(null)
@@ -209,9 +210,7 @@ async function handleWithdraw(row: WorkflowInstance) {
         <!-- 状态 -->
         <el-table-column :label="t('common.status')" width="90" align="center">
           <template #default="{ row }">
-            <el-tag :type="getWorkflowStatusTagType(row.status)" size="small">
-              {{ getWorkflowStatusLabel(row.status) }}
-            </el-tag>
+            <BizDictTag code="wf_task_status" :value="row.status" />
           </template>
         </el-table-column>
         <!-- 到达时间 -->

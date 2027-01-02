@@ -4721,4 +4721,46 @@ WHERE d.dict_code = v.dict_code
   AND d.item_value = v.item_value
   AND NOT (COALESCE(d.i18n_labels, '{}'::jsonb) ? 'en-US');
 
+-- 工作流审批节点超时策略与审批任务状态数据字典
+INSERT INTO system_admin.sys_dict_type
+    (id, tenant_id, dict_code, dict_name, status, system_built_in, remark, created_by, updated_by)
+VALUES
+    ('60000000-0000-0000-0000-000000000066', 'default', 'wf_timeout_action', '工作流超时动作',   'ACTIVE', TRUE, '工作流人工审批节点超时后的自动处理策略', 'system', 'system'),
+    ('60000000-0000-0000-0000-000000000067', 'default', 'wf_task_status',    '工作流审批任务状态', 'ACTIVE', TRUE, '工作流人工审批任务生命周期状态',        'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO system_admin.sys_dict_item
+    (id, tenant_id, dict_code, item_label, item_value, tag_type, is_default, sort_order, status, remark, created_by, updated_by)
+VALUES
+    ('61000000-0000-0000-0000-000000000661', 'default', 'wf_timeout_action', '发送催办站内信', 'REMIND',       'warning', TRUE,  10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000662', 'default', 'wf_timeout_action', '超时自动通过',   'AUTO_APPROVE', 'success', FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000663', 'default', 'wf_timeout_action', '超时自动驳回',   'AUTO_REJECT',  'danger',  FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+
+    ('61000000-0000-0000-0000-000000000671', 'default', 'wf_task_status', '待处理', 'PENDING',      'warning', FALSE, 10, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000672', 'default', 'wf_task_status', '待轮到', 'WAITING_TURN', 'info',    FALSE, 20, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000673', 'default', 'wf_task_status', '已同意', 'APPROVED',     'success', FALSE, 30, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000674', 'default', 'wf_task_status', '已驳回', 'REJECTED',     'danger',  FALSE, 40, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000675', 'default', 'wf_task_status', '已转办', 'TRANSFERRED',  'primary', FALSE, 50, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000676', 'default', 'wf_task_status', '已作废', 'CANCELLED',    'info',    FALSE, 60, 'ACTIVE', '', 'system', 'system'),
+    ('61000000-0000-0000-0000-000000000677', 'default', 'wf_task_status', '已超时', 'EXPIRED',      'danger',  FALSE, 70, 'ACTIVE', '', 'system', 'system')
+ON CONFLICT (id) DO NOTHING;
+
+UPDATE system_admin.sys_dict_item AS d
+SET i18n_labels = COALESCE(d.i18n_labels, '{}'::jsonb) || jsonb_build_object('en-US', v.en_label)
+FROM (VALUES
+    ('wf_timeout_action', 'REMIND',       'Send Reminder'),
+    ('wf_timeout_action', 'AUTO_APPROVE', 'Auto Approve'),
+    ('wf_timeout_action', 'AUTO_REJECT',  'Auto Reject'),
+    ('wf_task_status',    'PENDING',      'Pending'),
+    ('wf_task_status',    'WAITING_TURN', 'Waiting Turn'),
+    ('wf_task_status',    'APPROVED',     'Approved'),
+    ('wf_task_status',    'REJECTED',     'Rejected'),
+    ('wf_task_status',    'TRANSFERRED',  'Transferred'),
+    ('wf_task_status',    'CANCELLED',    'Cancelled'),
+    ('wf_task_status',    'EXPIRED',      'Expired')
+) AS v(dict_code, item_value, en_label)
+WHERE d.dict_code = v.dict_code
+  AND d.item_value = v.item_value
+  AND NOT (COALESCE(d.i18n_labels, '{}'::jsonb) ? 'en-US');
+
 COMMIT;

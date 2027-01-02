@@ -6,6 +6,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { quotaApi, type QuotaScopeType, type TokenQuotaPolicy } from '@/api/quota'
 import { formatDateTime } from '@/utils/date'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
@@ -17,6 +18,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+useDict('ai_quota_scope_type', 'ai_quota_exceed_action', 'sys_common_status')
 const tableRef = ref<CudxTableInstance | null>(null)
 const query = reactive({
   scopeType: '' as QuotaScopeType | '',

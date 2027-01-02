@@ -7,6 +7,7 @@ import { systemApi, type PermissionItem, type RoleItem } from '@/api/system'
 import { showApiError } from '@/utils/http'
 import { logWarn, withFallback } from '@/utils/errorLog'
 import { useAuthStore } from '@/stores/auth'
+import { useDict } from '@/composables/useDict'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
@@ -17,6 +18,8 @@ import RoleAuthForm from './AuthForm.vue'
 import RolePermPopover from './RolePermPopover.vue'
 
 defineOptions({ name: 'SystemRolesView' })
+
+useDict('sys_data_scope')
 
 const authStore = useAuthStore()
 

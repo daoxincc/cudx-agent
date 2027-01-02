@@ -35,6 +35,7 @@ import {
 import { formatDateTime } from '@/utils/date'
 import { isUserCancelError, logWarn } from '@/utils/errorLog'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 
 defineOptions({ name: 'AuditOverviewView' })
 
@@ -47,6 +48,14 @@ interface DistributionEntry {
 const RISK_DISPLAY_ORDER = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
 const { t } = useI18n()
+useDict(
+  'audit_risk_level',
+  'audit_agent_event_type',
+  'audit_alert_status',
+  'audit_alert_type',
+  'audit_archive_category',
+  'audit_archive_status'
+)
 const router = useRouter()
 
 const alertTableRef = ref<CudxTableInstance<AuditAlertItem> | null>(null)

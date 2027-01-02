@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { Promotion, Refresh } from '@element-plus/icons-vue'
 import { workflowApi, type WorkflowDefinition } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 import CudxPage from '@/components/CudxPage.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import StartDialog from './StartDialog.vue'
@@ -12,6 +13,7 @@ import StartDialog from './StartDialog.vue'
 defineOptions({ name: 'WorkflowStartView' })
 
 const { t } = useI18n()
+useDict('wf_category')
 const router = useRouter()
 const loading = ref(false)
 const definitions = ref<WorkflowDefinition[]>([])

@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Plus, Refresh, Upload, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { workflowApi, type WorkflowDefinition } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
+import { useDict } from '@/composables/useDict'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
@@ -16,6 +17,7 @@ import DesignerDrawer from './DesignerDrawer.vue'
 defineOptions({ name: 'WorkflowDefinitionsView' })
 
 const { t } = useI18n()
+useDict('wf_def_status', 'wf_category')
 const tableRef = ref<CudxTableInstance<WorkflowDefinition> | null>(null)
 const formRef = ref<InstanceType<typeof DefinitionForm> | null>(null)
 const designerRef = ref<InstanceType<typeof DesignerDrawer> | null>(null)

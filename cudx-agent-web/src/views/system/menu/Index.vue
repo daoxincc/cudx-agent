@@ -8,6 +8,7 @@ import { systemApi } from '@/api/system'
 import { showApiError } from '@/utils/http'
 import { logWarn } from '@/utils/errorLog'
 import { useAuthStore } from '@/stores/auth'
+import { useDict } from '@/composables/useDict'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
@@ -16,6 +17,8 @@ import BizDictTag from '@/components/BizDictTag.vue'
 import MenuForm from './Form.vue'
 
 defineOptions({ name: 'SystemMenusView' })
+
+useDict('sys_menu_link_type', 'sys_perm_type', 'sys_common_status')
 
 const authStore = useAuthStore()
 

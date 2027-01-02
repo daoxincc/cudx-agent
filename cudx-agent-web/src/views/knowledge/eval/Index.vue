@@ -30,6 +30,7 @@ import {
   type RagEvalRun
 } from '@/api/ragEval'
 import { useDictStore } from '@/stores/dict'
+import { useDict } from '@/composables/useDict'
 import { formatDateTime, formatDuration } from '@/utils/date'
 import { showApiError } from '@/utils/http'
 import EvalDatasetDialog from './EvalDatasetDialog.vue'
@@ -44,6 +45,7 @@ defineOptions({
 
 const { t } = useI18n()
 const dictStore = useDictStore()
+useDict('rag_eval_run_status', 'rag_eval_error_type')
 const kbs = ref<KnowledgeBase[]>([])
 const datasets = ref<RagEvalDataset[]>([])
 const runs = ref<RagEvalRun[]>([])
@@ -310,8 +312,6 @@ function fmtPct(v?: number | null): string {
 }
 
 onMounted(() => {
-  dictStore.ensureDict('rag_eval_run_status')
-  dictStore.ensureDict('rag_eval_error_type')
   loadKbsAndDatasets()
 })
 </script>

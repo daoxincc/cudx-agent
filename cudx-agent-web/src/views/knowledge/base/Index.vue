@@ -7,6 +7,7 @@ import { kbApi, type DocumentFile, type KnowledgeBase } from '@/api/kb'
 import { modelApi, type ModelDefinition } from '@/api/model'
 import { showApiError } from '@/utils/http'
 import { withFallback } from '@/utils/errorLog'
+import { useDict } from '@/composables/useDict'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import CudxFilePreview from '@/components/CudxFilePreview.vue'
@@ -22,6 +23,7 @@ import KbRagDebugPanel from './KbRagDebugPanel.vue'
 defineOptions({ name: 'KbView' })
 
 const { t } = useI18n()
+useDict('kb_chunk_strategy')
 
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const kbsLoading = shallowRef(false)
