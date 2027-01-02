@@ -54,7 +54,10 @@ import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import com.cudx.cloud.workflow.mapper.WfOutboxEventMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
+import com.cudx.cloud.api.system.client.SystemAuthClient;
+import com.cudx.cloud.api.system.dto.SystemUserAuthDTO;
 import com.cudx.cloud.workflow.controlledaction.ControlledActionExecutionGuard;
+import com.cudx.cloud.workflow.controlledaction.SystemAuthPreExecutionVerifier;
 import com.cudx.cloud.workflow.controlledaction.ExternalResultQueryPort;
 import com.cudx.cloud.workflow.controlledaction.WorkflowBusinessWritebackHandler;
 import com.cudx.cloud.workflow.service.impl.WorkflowCcSupport;
@@ -69,6 +72,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -118,7 +123,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -801,9 +809,19 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals(1, count);
     }
 
-    @Test
-    @DisplayName("G1/G2 端到端闭环: 正常发起 -> 审批通过真实挂起 WAITING_ACTION -> 事务外执行前 EXECUTING 已落盘 -> 业务回写 -> 流程完结")
-    void endToEnd_startApproveSuspendsWaitingAction_separateTxExecuting_writebackAndComplete() throws Exception {
+    /** 审批后执行时的授权场景。 */
+    private enum ExecutionCase {
+        AUTHORIZED, AGENT_REVOKED, WRONG_ENDPOINT
+    }
+
+    /**
+     * 从发起、转办和审批进入执行复核，验证拒绝时零外部写入，授权时正常回写并完结。
+     * @param scenario 执行前授权场景
+     */
+    @ParameterizedTest
+    @EnumSource(ExecutionCase.class)
+    @DisplayName("G1/G2 端到端闭环：审批后复核节点绑定和实时 Agent 授权")
+    void endToEnd_startApproveAndRecheckAuthorization(ExecutionCase scenario) throws Exception {
         WorkflowListenerDispatcher listenerDispatcher = mock(WorkflowListenerDispatcher.class);
         when(listenerDispatcher.dispatch(any())).thenReturn(Map.of());
         WorkflowParticipantResolver participantResolver = mock(WorkflowParticipantResolver.class);
@@ -836,7 +854,9 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                     "controlledEndpointCode":"erp.order.modify",
                     "controlledActionVersion":"v1"
                   }},
-                  {"id":"end","type":"END","label":"结束"}
+                  {"id":"end","type":"END","label":"结束","config":{
+                    "controlledActionCode":"erp.order.modify","controlledEndpointCode":"other.endpoint"
+                  }}
                 ],"edges":[
                   {"source":"start","target":"appr1"},
                   {"source":"appr1","target":"end"}
@@ -845,13 +865,14 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         UUID defId = insertPublishedSimpleFlow(graphJson);
 
         UUID activeBundleId = UUID.randomUUID();
+        UUID agentId = UUID.randomUUID();
         UUID activeAgentVerId = UUID.randomUUID();
         UUID activeModelSnapId = UUID.randomUUID();
         AtomicReference<WorkflowTraceStartRequest> capturedTraceStart = new AtomicReference<>();
         AtomicReference<WorkflowTraceReceiptPatchRequest> capturedTracePatch = new AtomicReference<>();
         WorkflowReleaseBundleClient bundleClient = mock(WorkflowReleaseBundleClient.class);
         when(bundleClient.getActiveBundle(any(), any())).thenReturn(R.ok(new WorkflowActiveBundleSnapshot(
-                activeBundleId, "pilot_order_change", 1, UUID.randomUUID(), activeAgentVerId,
+                activeBundleId, "pilot_order_change", 1, agentId, activeAgentVerId,
                 defId, 1, UUID.randomUUID(), activeModelSnapId, "fp-active-v1")));
         when(bundleClient.registerTraceStart(any())).thenAnswer(inv -> {
             capturedTraceStart.set(inv.getArgument(0));
@@ -909,7 +930,12 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals("WAITING_ACTION", nodeExecutionMapper.selectById(transferredTask.getNodeExecutionId()).getStatus());
 
         // 3. 验证三阶段拆离事务 + 业务终态校验：
-        // 3a) 先验证普通 2xx 含回执但无明确业务终态时，不会误判 CONFIRMED，而是转 ACCEPTED
+        // 模拟动作端点与审批快照不一致，只有结束节点声明了该端点。
+        if (scenario == ExecutionCase.WRONG_ENDPOINT) {
+            assertEquals(1, actionMapper.update(new LambdaUpdateWrapper<WfControlledActionEntity>()
+                    .eq(WfControlledActionEntity::getId, transferredTask.getActionId())
+                    .set(WfControlledActionEntity::getEndpointCode, "other.endpoint")));
+        }
         AtomicReference<String> dbStatusDuringHttp = new AtomicReference<>();
         IntegrationClient erpClient = mock(IntegrationClient.class);
         when(erpClient.invoke(any(IntegrationInvokeRequest.class))).thenAnswer(inv -> {
@@ -923,20 +949,17 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                     Map.of("receiptId", "ERP-E2E-RCPT-001", "status", "CONFIRMED_EFFECTIVE"), ""));
         });
 
-        ControlledActionExecutionGuard.PreExecutionVerifier allowVerifier =
-                new ControlledActionExecutionGuard.PreExecutionVerifier() {
-                    @Override
-                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
-                        return true;
-                    }
-
-                    @Override
-                    public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
-                        return null;
-                    }
-                };
+        SystemAuthClient authClient = mock(SystemAuthClient.class);
+        when(authClient.loadUserByUsername(starter.userId())).thenReturn(R.ok(new SystemUserAuthDTO(
+                UUID.randomUUID(), TENANT, starter.userId(), "发起人", "", "", "ACTIVE", false,
+                orgId, "biz", "业务部", null, List.of(), List.of("USER"), List.of("wf:action:execute"))));
+        String endpoint = scenario == ExecutionCase.WRONG_ENDPOINT ? "other.endpoint" : "erp.order.modify";
+        when(bundleClient.isAgentActionAuthorized(TENANT, agentId, null, "erp.order.modify", endpoint))
+                .thenReturn(R.ok(scenario != ExecutionCase.AGENT_REVOKED));
+        SystemAuthPreExecutionVerifier verifier = new SystemAuthPreExecutionVerifier(
+                authClient, instanceMapper, versionMapper, nodeExecutionMapper, bundleClient, objectMapper);
         ControlledActionExecutionGuard guard = new ControlledActionExecutionGuard(
-                actionMapper, erpClient, objectMapper, allowVerifier, SECRET);
+                actionMapper, erpClient, objectMapper, verifier, SECRET);
         WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
                 actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
                 fullEngine, guard, ExternalResultQueryPort.DEFAULT_UNKNOWN,
@@ -944,6 +967,20 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                 transactionManager, bundleClient, objectMapper);
 
         assertTrue(coordinator.claimAndExecuteApproved(transferredTask.getActionId(), "worker-e2e"));
+        verify(authClient).loadUserByUsername(starter.userId());
+        if (scenario == ExecutionCase.WRONG_ENDPOINT) {
+            verify(bundleClient, never()).isAgentActionAuthorized(any(), any(), any(), any(), any());
+        } else {
+            verify(bundleClient).isAgentActionAuthorized(TENANT, agentId, null, "erp.order.modify", endpoint);
+        }
+        if (scenario != ExecutionCase.AUTHORIZED) {
+            verifyNoInteractions(erpClient);
+            assertEquals(ControlledActionStatus.PRECHECK_FAILED.name(),
+                    actionMapper.selectById(transferredTask.getActionId()).getStatus());
+            assertEquals(WorkflowInstanceStatus.FAILED.name(), instanceMapper.selectById(started.getId()).getStatus());
+            return;
+        }
+        verify(erpClient).invoke(any(IntegrationInvokeRequest.class));
         assertEquals(ControlledActionStatus.EXECUTING.name(), dbStatusDuringHttp.get());
         assertEquals(ControlledActionStatus.CONFIRMED.name(), actionMapper.selectById(transferredTask.getActionId()).getStatus());
         assertNotNull(capturedTracePatch.get());
