@@ -78,10 +78,68 @@ describe('useDictStore', () => {
     await store.ensureDict('dict_a')
     expect(store.hasLoaded('dict_a')).toBe(true)
 
+    const prevVersion = store.cacheVersion
     store.invalidate()
+    expect(store.cacheVersion).toBe(prevVersion + 1)
 
     setActivePinia(createPinia())
     const freshStore = useDictStore()
     expect(freshStore.hasLoaded('dict_a')).toBe(false)
+  })
+
+  it('coalesces mixed ensureDict and ensureDicts calls in the same microtask without duplicate requests', async () => {
+    vi.mocked(dictApi.batchGetActiveData).mockResolvedValueOnce({
+      dict_a: OPT_A,
+      dict_b: OPT_B
+    })
+
+    const store = useDictStore()
+    const [singleRes, batchRes] = await Promise.all([
+      store.ensureDict('dict_a'),
+      store.ensureDicts(['dict_a', 'dict_b'])
+    ])
+
+    expect(dictApi.getActiveData).not.toHaveBeenCalled()
+    expect(dictApi.batchGetActiveData).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(dictApi.batchGetActiveData).mock.calls[0][0].sort()).toEqual(['dict_a', 'dict_b'])
+    expect(singleRes).toEqual(OPT_A)
+    expect(batchRes).toEqual({ dict_a: OPT_A, dict_b: OPT_B })
+  })
+
+  it('drops stale in-flight response when invalidate occurs before the request resolves', async () => {
+    let resolveStale!: (items: DictOptionVO[]) => void
+    vi.mocked(dictApi.getActiveData).mockImplementationOnce(
+      () =>
+        new Promise<DictOptionVO[]>((resolve) => {
+          resolveStale = resolve
+        })
+    )
+
+    const store = useDictStore()
+    const stalePromise = store.ensureDict('dict_a')
+    await Promise.resolve()
+
+    // 在途请求尚未返回时触发缓存失效
+    store.invalidate('dict_a')
+    expect(store.hasLoaded('dict_a')).toBe(false)
+    expect(store.isLoading('dict_a')).toBe(false)
+
+    // 过期响应到达后不得回写污染 dictMap
+    resolveStale(OPT_A)
+    await stalePromise
+    expect(store.hasLoaded('dict_a')).toBe(false)
+    expect(store.getItems('dict_a')).toEqual([])
+  })
+
+  it('does not persist empty dictionary arrays to sessionStorage', async () => {
+    vi.mocked(dictApi.getActiveData).mockResolvedValueOnce([])
+
+    const store = useDictStore()
+    await store.ensureDict('empty_dict')
+    expect(store.hasLoaded('empty_dict')).toBe(true)
+
+    setActivePinia(createPinia())
+    const reloadedStore = useDictStore()
+    expect(reloadedStore.hasLoaded('empty_dict')).toBe(false)
   })
 })

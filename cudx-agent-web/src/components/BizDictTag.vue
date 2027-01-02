@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
-import { useDictStore } from '@/stores/dict'
-import { logWarn } from '@/utils/errorLog'
+import { computed } from 'vue'
+import { useDictCode } from '@/composables/useDict'
 import type { DictOptionVO } from '@/api/dict'
 
 defineOptions({
@@ -31,19 +30,7 @@ const props = withDefaults(
   }
 )
 
-const dictStore = useDictStore()
-
-watch(
-  () => props.code,
-  (code) => {
-    if (code) {
-      void dictStore.ensureDict(code).catch((err: unknown) => {
-        logWarn('BizDictTag', `加载字典 [${code}] 失败，已回退展示原始值`, err)
-      })
-    }
-  },
-  { immediate: true }
-)
+const { dictStore } = useDictCode(() => props.code, 'BizDictTag')
 
 const isWaitingDict = computed(() => {
   if (!props.code) return false

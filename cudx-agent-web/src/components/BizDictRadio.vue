@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
-import { useDictStore } from '@/stores/dict'
+import { computed } from 'vue'
+import { useDictCode } from '@/composables/useDict'
 import type { DictOptionVO } from '@/api/dict'
 
 defineOptions({
@@ -39,17 +39,7 @@ const emit = defineEmits<{
   (e: 'change', value: string, selected: DictOptionVO | null): void
 }>()
 
-const dictStore = useDictStore()
-
-watch(
-  () => props.code,
-  (code) => {
-    if (code) {
-      dictStore.ensureDict(code)
-    }
-  },
-  { immediate: true }
-)
+const { dictStore } = useDictCode(() => props.code, 'BizDictRadio')
 
 const options = computed(() => {
   const list = dictStore.getItems(props.code)

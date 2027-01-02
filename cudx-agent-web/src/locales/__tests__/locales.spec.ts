@@ -1,3 +1,4 @@
+import { createI18n } from 'vue-i18n'
 import { describe, expect, it } from 'vitest'
 import zhCN from '../zh-CN'
 import enUS from '../en-US'
@@ -24,6 +25,34 @@ describe('i18n locales & registry', () => {
     const enKeys = collectKeys(enUS as unknown as Record<string, unknown>)
     expect(enKeys).toEqual(zhKeys)
     expect(zhKeys.length).toBeGreaterThan(80)
+  })
+
+  it('compiles every zh-CN and en-US message cleanly without vue-i18n syntax errors', () => {
+    const testI18n = createI18n({
+      legacy: false,
+      locale: 'zh-CN',
+      fallbackLocale: false,
+      missingWarn: false,
+      fallbackWarn: false,
+      messages: {
+        'zh-CN': zhCN,
+        'en-US': enUS
+      }
+    })
+    const keys = collectKeys(zhCN as unknown as Record<string, unknown>)
+    const failures: string[] = []
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      testI18n.global.locale.value = locale
+      for (const key of keys) {
+        try {
+          testI18n.global.t(key)
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err)
+          failures.push(`[${locale}] ${key}: ${msg}`)
+        }
+      }
+    }
+    expect(failures, failures.join('\n')).toEqual([])
   })
 
   it('normalizes browser/storage locale codes cleanly', () => {

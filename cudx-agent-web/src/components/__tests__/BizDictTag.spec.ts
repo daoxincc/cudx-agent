@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick, onMounted, onUnmounted, onUpdated } from 'vue'
+import { KeepAlive, defineComponent, h, nextTick, onMounted, onUnmounted, onUpdated, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import { useDictStore } from '@/stores/dict'
 import { dictApi, type DictOptionVO } from '@/api/dict'
 
@@ -220,5 +221,139 @@ describe('BizDictTag', () => {
 
     expect(wrapper.findAll('.biz-dict-skeleton')).toHaveLength(0)
     expect(wrapper.find('.stub-el-tag').text()).toBe('RAW_CODE')
+  })
+
+  it('re-fetches invalidated dictionary on keep-alive reactivation without fetching while deactivated', async () => {
+    const store = useDictStore()
+    const { StubElTag } = createTrackingElTag()
+
+    const PageA = defineComponent({
+      name: 'PageA',
+      setup() {
+        const { getLabel } = useDict('demo_status')
+        return () =>
+          h('div', { class: 'page-a' }, [
+            h(BizDictTag, { code: 'demo_status', value: 'PENDING' }),
+            h('span', { class: 'use-dict-label' }, getLabel('demo_status', 'DONE'))
+          ])
+      }
+    })
+
+    const PageB = defineComponent({
+      name: 'PageB',
+      setup() {
+        return () => h('div', { class: 'page-b' }, 'Page B')
+      }
+    })
+
+    const currentPage = ref<'A' | 'B'>('A')
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(KeepAlive, null, {
+            default: () => (currentPage.value === 'A' ? h(PageA) : h(PageB))
+          })
+      }
+    })
+
+    const wrapper = mount(Host, {
+      global: {
+        stubs: {
+          'el-tag': StubElTag
+        }
+      }
+    })
+
+    expect(wrapper.find('.stub-el-tag').text()).toBe('待处理')
+    expect(wrapper.find('.use-dict-label').text()).toBe('已完成')
+
+    // 模拟点击左侧菜单切到 Page B（Page A 进入 keep-alive 休眠）
+    currentPage.value = 'B'
+    await nextTick()
+
+    // 在 Page B（例如字典管理页）触发字典缓存失效
+    const refreshedOptions: DictOptionVO[] = [
+      { ...SAMPLE_OPTIONS[0], label: '待审批（新）' },
+      { ...SAMPLE_OPTIONS[1], label: '已办结（新）' }
+    ]
+    vi.mocked(dictApi.getActiveData).mockResolvedValueOnce(refreshedOptions)
+
+    store.invalidate('demo_status')
+    await new Promise((r) => setTimeout(r, 0))
+    // 休眠中的 Page A 不应主动发请求
+    expect(dictApi.getActiveData).not.toHaveBeenCalled()
+
+    // 再次点击左侧菜单切回 Page A（触发 onActivated）
+    currentPage.value = 'A'
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+
+    expect(dictApi.getActiveData).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.stub-el-tag').text()).toBe('待审批（新）')
+    expect(wrapper.find('.use-dict-label').text()).toBe('已办结（新）')
+  })
+
+  it('retries previously failed dictionary automatically when keep-alive page is reactivated', async () => {
+    vi.mocked(dictApi.getActiveData)
+      .mockRejectedValueOnce(new Error('transient error'))
+      .mockResolvedValueOnce([
+        {
+          dictCode: 'retry_status',
+          label: '已恢复',
+          value: 'OK',
+          tagType: 'success',
+          cssClass: '',
+          isDefault: false,
+          sortOrder: 1
+        }
+      ])
+
+    const { StubElTag } = createTrackingElTag()
+    const PageA = defineComponent({
+      name: 'RetryPageA',
+      setup() {
+        return () => h(BizDictTag, { code: 'retry_status', value: 'OK' })
+      }
+    })
+    const PageB = defineComponent({
+      name: 'RetryPageB',
+      setup() {
+        return () => h('div', 'Other')
+      }
+    })
+
+    const currentPage = ref<'A' | 'B'>('A')
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(KeepAlive, null, {
+            default: () => (currentPage.value === 'A' ? h(PageA) : h(PageB))
+          })
+      }
+    })
+
+    const wrapper = mount(Host, {
+      global: {
+        stubs: {
+          'el-tag': StubElTag
+        }
+      }
+    })
+
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+    expect(wrapper.find('.stub-el-tag').text()).toBe('OK')
+
+    // 切走再切回，自动重试拉取并展示正确中文标签
+    currentPage.value = 'B'
+    await nextTick()
+    currentPage.value = 'A'
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+
+    expect(dictApi.getActiveData).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.stub-el-tag').text()).toBe('已恢复')
   })
 })
