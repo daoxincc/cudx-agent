@@ -10,6 +10,7 @@ import com.cudx.cloud.retrieval.model.KbRetrievalConfig;
 import com.cudx.cloud.retrieval.model.RetrievalContext;
 import com.cudx.cloud.retrieval.retriever.PgVectorRetriever;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
+import com.cudx.cloud.retrieval.enums.ChunkType;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
 import com.cudx.cloud.retrieval.mapper.DocumentFileMapper;
 import com.cudx.cloud.retrieval.mapper.KnowledgeBaseMapper;
@@ -307,15 +308,21 @@ class RetrievalPostgresIntegrationTest {
         assertEquals("other", chunkMapper.selectChunksByDocId(TENANT_B, docId).getFirst().get("content"));
     }
 
-    /** 模拟两个任务读取同一快照后依次完成，以及任务执行期间切换模型。 */
-    /** 非索引维度也必须过滤异维切片，否则距离计算会导致整个模型分组丢失。 */
-    @Test
-    void vectorSearchExcludesIncompatibleDimensions() {
+    /**
+     * 使用真实距离计算验证异维切片和同维旧模型切片都不会干扰召回。
+     *
+     * @param switchBinding 是否切换至新的显式模型
+     */
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void vectorSearchExcludesIncompatibleChunks(boolean switchBinding) {
         assumeTrue(Boolean.TRUE.equals(jdbcTemplate.queryForObject(
                 "SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')", Boolean.class)));
         jdbcTemplate.execute("CREATE EXTENSION IF NOT EXISTS vector");
+        jdbcTemplate.execute("ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS embedding_model_id UUID");
         jdbcTemplate.execute("ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS embedding vector");
         UUID kbId = insertKb(TENANT_A, "mixed", "{}", "{}");
+        UUID model = switchBinding ? UuidV7Util.nextId() : null;
         UUID docId = UuidV7Util.nextId();
         UUID hit = UuidV7Util.nextId();
         jdbcTemplate.update("""
@@ -325,10 +332,17 @@ class RetrievalPostgresIntegrationTest {
         jdbcTemplate.update("""
                 INSERT INTO retrieval.document_chunk
                     (id, tenant_id, kb_id, doc_id, chunk_index, content, embedding_dim, embedding)
-                VALUES (?, ?, ?, ?, 0, 'old', 2, '[1,0]'), (?, ?, ?, ?, 1, 'current', 3, '[1,0,0]')
-                """, UuidV7Util.nextId(), TENANT_A, kbId, docId, hit, TENANT_A, kbId, docId);
+                VALUES (?, ?, ?, ?, 0, 'old', ?, CAST(? AS vector))
+                """, UuidV7Util.nextId(), TENANT_A, kbId, docId, switchBinding ? 3 : 2,
+                switchBinding ? "[1,0,0]" : "[1,0]");
+        if (switchBinding) {
+            switchModel(kbId, model);
+        }
+        chunkMapper.insertChunk(new DocumentChunkMapper.ChunkInsertParam(
+                hit, TENANT_A, null, kbId, docId, null, null, ChunkType.STANDARD.name(), 1,
+                "current", "current", "current", "{}", "[1,0,0]", 3, model, 1));
         var client = mock(EmbeddingClient.class);
-        when(client.embedQueryWithDimension("query", null, TENANT_A))
+        when(client.embedQueryWithDimension("query", model, TENANT_A))
                 .thenReturn(new EmbeddingClient.QueryEmbeddingResult("[1,0,0]", 3));
         var user = new UserContext("u-owner", "owner", TENANT_A, Set.of(), Set.of(), false,
                 null, null, DataScopeType.SELF, Set.of());
@@ -346,6 +360,7 @@ class RetrievalPostgresIntegrationTest {
         }
     }
 
+    /** 模拟两个任务读取同一快照后依次完成，以及任务执行期间切换模型。 */
     @Test
     void dimensionBackfillRejectsStaleSnapshots() {
         UUID kbId = insertKb(TENANT_A, "维度回填", "{}", "{}");

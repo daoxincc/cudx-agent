@@ -283,7 +283,7 @@ public class IngestionPipeline {
                     parentId, cmd.tenantId(), cmd.ownerOrgId(), cmd.kbId(), cmd.docId(), cmd.sessionId(),
                     null, ChunkType.PARENT.name(), parent.chunkIndex(),
                     sanitizeStorageText(parent.content()), sanitizeStorageText(parent.effectiveIndexContent()), "", metaJson,
-                    null, null, parent.tokenCount()
+                    null, null, null, parent.tokenCount()
             ));
         }
 
@@ -311,7 +311,8 @@ public class IngestionPipeline {
                     UuidV7Util.nextId(), cmd.tenantId(), cmd.ownerOrgId(), cmd.kbId(), cmd.docId(), cmd.sessionId(),
                     parentChunkId, draft.chunkType().name(), draft.chunkIndex(),
                     safeContent, safeIndexContent, tokenized, metaJson,
-                    vecLiteral, vecLiteral != null ? detectedDim : null, draft.tokenCount()
+                    vecLiteral, vecLiteral != null ? detectedDim : null,
+                    vecLiteral != null ? cmd.embeddingModelId() : null, draft.tokenCount()
             ));
         }
 

@@ -31,6 +31,7 @@ public interface DocumentChunkMapper {
      * @param tokenizedContent 经多语言分词器处理后的空格分隔词元串（用于构建 tsvector）
      * @param metadata         JSONB 元数据字符串
      * @param embedding        向量字面量（PARENT 切片或向量失败时为空）
+     * @param embeddingModelId 入库或查询时绑定的向量模型，默认模型为空
      * @param embeddingDim     向量维度（可为空）
      * @param tokenCount       近似 Token 数量
      */
@@ -50,6 +51,7 @@ public interface DocumentChunkMapper {
             String metadata,
             String embedding,
             Integer embeddingDim,
+            UUID embeddingModelId,
             int tokenCount
     ) {}
 
@@ -59,6 +61,7 @@ public interface DocumentChunkMapper {
      * @param tenantId       租户标识
      * @param userId         当前用户 ID（用于隔离会话临时附件）
      * @param queryVec       查询向量字面量
+     * @param embeddingModelId 入库或查询时绑定的向量模型，默认模型为空
      * @param embeddingDim   限定检索的向量维度（命中 768/1024/1536 局部 HNSW 索引，其余维度通用匹配）
      * @param kbIds          已授权知识库 ID 过滤列表
      * @param docIds         已授权文档 ID 过滤列表
@@ -70,6 +73,7 @@ public interface DocumentChunkMapper {
             String userId,
             String queryVec,
             Integer embeddingDim,
+            UUID embeddingModelId,
             List<UUID> kbIds,
             List<UUID> docIds,
             UUID sessionId,
@@ -172,10 +176,10 @@ public interface DocumentChunkMapper {
     @Insert("""
             INSERT INTO retrieval.document_chunk
                 (id, tenant_id, org_id, kb_id, doc_id, session_id, parent_chunk_id, chunk_type,
-                 chunk_index, content, index_content, metadata, embedding, embedding_dim, token_count, content_tsv)
+                 chunk_index, content, index_content, metadata, embedding, embedding_dim, embedding_model_id, token_count, content_tsv)
             VALUES (#{id}, #{tenantId}, #{orgId}, #{kbId}, #{docId}, #{sessionId}, #{parentChunkId}, #{chunkType},
                     #{chunkIndex}, #{content}, #{indexContent}, CAST(COALESCE(#{metadata}, '{}') AS jsonb),
-                    CAST(#{embedding} AS vector), #{embeddingDim}, #{tokenCount},
+                    CAST(#{embedding} AS vector), #{embeddingDim}, #{embeddingModelId}, #{tokenCount},
                     to_tsvector('simple', COALESCE(#{tokenizedContent}, '')))
             """)
     void insertChunk(ChunkInsertParam param);
@@ -236,6 +240,7 @@ public interface DocumentChunkMapper {
               )
               AND c.embedding IS NOT NULL
               AND c.embedding_dim = #{embeddingDim}
+              AND c.embedding_model_id IS NOT DISTINCT FROM CAST(#{embeddingModelId} AS uuid)
             <choose>
                 <when test="embeddingDim == 768">
                     ORDER BY (c.embedding::vector(768)) &lt;=&gt; CAST(#{queryVec} AS vector(768)) ASC

@@ -51,6 +51,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -350,6 +351,9 @@ class RetrieverAndPipelineTest {
         assertEquals(inserted.get(0).id(), inserted.get(1).parentChunkId());
         assertEquals("[0.1,0.2]", inserted.get(1).embedding());
         assertEquals(2, inserted.get(1).embeddingDim());
+        assertEquals(embId, inserted.get(1).embeddingModelId());
+        assertNull(inserted.get(0).embeddingModelId());
+        assertNull(inserted.get(2).embeddingModelId());
     }
 
     @Test

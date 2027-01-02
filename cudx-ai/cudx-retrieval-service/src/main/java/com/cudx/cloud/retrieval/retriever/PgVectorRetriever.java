@@ -199,7 +199,7 @@ public class PgVectorRetriever implements Retriever {
             long t1 = System.currentTimeMillis();
             List<Map<String, Object>> rows = chunkMapper.searchByVector(new DocumentChunkMapper.VectorSearchParam(
                     user.tenantId(), user.userId(), embedRes.vectorLiteral(), embedRes.dimension(),
-                    group.kbIds(), group.docIds(), group.sessionId(), ctx.candidateLimit()
+                    group.embeddingModelId(), group.kbIds(), group.docIds(), group.sessionId(), ctx.candidateLimit()
             ));
             long vectorMs = System.currentTimeMillis() - t1;
 

@@ -1406,6 +1406,7 @@ CREATE TABLE IF NOT EXISTS retrieval.document_chunk (
     metadata        JSONB       NOT NULL DEFAULT '{}'::jsonb,
     embedding       VECTOR,
     embedding_dim   INT,
+    embedding_model_id UUID,
     token_count     INT         NOT NULL DEFAULT 0,
     content_tsv     TSVECTOR,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -1417,6 +1418,22 @@ ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS parent_chunk_id UU
 ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS chunk_type VARCHAR(16) NOT NULL DEFAULT 'STANDARD';
 ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS index_content TEXT;
 ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS embedding_dim INT;
+-- 旧表没有模型历史，仅首次升级时以当前绑定为基线。曾切换过模型的库需重新向量化。
+DO $migration$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'retrieval' AND table_name = 'document_chunk' AND column_name = 'embedding_model_id'
+    ) THEN
+        ALTER TABLE retrieval.document_chunk ADD COLUMN embedding_model_id UUID;
+        UPDATE retrieval.document_chunk c
+        SET embedding_model_id = kb.embedding_model_id
+        FROM retrieval.knowledge_base kb
+        WHERE c.tenant_id = kb.tenant_id AND c.kb_id = kb.id
+          AND c.embedding IS NOT NULL AND kb.embedding_model_id IS NOT NULL;
+    END IF;
+END;
+$migration$;
 ALTER TABLE retrieval.document_chunk ADD COLUMN IF NOT EXISTS token_count INT NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_doc_chunk_tenant_kb
@@ -1460,6 +1477,7 @@ COMMENT ON COLUMN retrieval.document_chunk.content IS '分块原文展示内容'
 COMMENT ON COLUMN retrieval.document_chunk.index_content IS '用于向量化与全文检索的增强索引文本';
 COMMENT ON COLUMN retrieval.document_chunk.metadata IS '分块元数据（JSONB，如页码、标题层级等）';
 COMMENT ON COLUMN retrieval.document_chunk.embedding IS '分块语义向量';
+COMMENT ON COLUMN retrieval.document_chunk.embedding_model_id IS '切片生成向量时绑定的模型标识，默认模型或无向量时为空';
 COMMENT ON COLUMN retrieval.document_chunk.embedding_dim IS '语义向量维度';
 COMMENT ON COLUMN retrieval.document_chunk.token_count IS '分块估算 Token 数';
 COMMENT ON COLUMN retrieval.document_chunk.content_tsv IS '全文检索词向量（TSVECTOR）';
