@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
@@ -48,6 +49,22 @@ public class AgentRunCoordinator {
 
     /** Redis 跨节点取消广播通道名称。 */
     public static final String REDIS_CANCEL_CHANNEL = "cudx:runtime:run-cancel";
+
+    /** 检查归属与释放必须原子执行，避免旧任务删除已被接管的锁。 */
+    private static final RedisScript<Long> RELEASE_SESSION_LOCK = RedisScript.of("""
+            if redis.call('get', KEYS[1]) == ARGV[1] then
+                return redis.call('del', KEYS[1])
+            end
+            return 0
+            """, Long.class);
+
+    /** 仅允许当前任务延长自己的租约。 */
+    private static final RedisScript<Long> RENEW_SESSION_LOCK = RedisScript.of("""
+            if redis.call('get', KEYS[1]) == ARGV[1] then
+                return redis.call('pexpire', KEYS[1], ARGV[2])
+            end
+            return 0
+            """, Long.class);
 
     private static final Duration SESSION_LOCK_TTL = Duration.ofMinutes(11);
     private static final Duration CANCEL_FLAG_TTL = Duration.ofMinutes(10);
@@ -230,11 +247,7 @@ public class AgentRunCoordinator {
         localSessionLocks.remove(key, runId);
         if (redisTemplate != null) {
             try {
-                // 校验锁持有者归属当前 runId 后再删除，防止误删后续新任务的锁
-                String holder = redisTemplate.opsForValue().get(key);
-                if (runId.equals(holder)) {
-                    redisTemplate.delete(key);
-                }
+                redisTemplate.execute(RELEASE_SESSION_LOCK, List.of(key), runId);
             } catch (Exception ex) {
                 log.debug("释放 Redis 会话互斥锁失败: sessionId={}, reason={}", sessionId, ex.getMessage());
             }
@@ -618,9 +631,9 @@ public class AgentRunCoordinator {
             // 3. 续期 Redis 会话互斥锁 TTL，防止长对话耗时超过锁租约而被其他请求并发侵入
             if (redisTemplate != null && state.sessionId != null) {
                 try {
-                    redisTemplate.expire(
-                            AgentRunEventBufferSupport.sessionLockKey(state.tenantId, state.sessionId),
-                            SESSION_LOCK_TTL);
+                    String key = AgentRunEventBufferSupport.sessionLockKey(state.tenantId, state.sessionId);
+                    redisTemplate.execute(RENEW_SESSION_LOCK, List.of(key), state.runId,
+                            Long.toString(SESSION_LOCK_TTL.toMillis()));
                 } catch (Exception ex) {
                     log.debug("续期 Redis 会话互斥锁 TTL 失败: runId={}", state.runId);
                 }

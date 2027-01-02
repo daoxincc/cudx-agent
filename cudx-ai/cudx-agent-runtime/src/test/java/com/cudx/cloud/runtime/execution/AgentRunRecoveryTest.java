@@ -19,6 +19,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
 import tools.jackson.databind.ObjectMapper;
@@ -78,7 +79,6 @@ class AgentRunRecoveryTest {
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
         when(valueOps.setIfAbsent(eq("cudx:runtime:session-lock:tenant-a:" + sessionId), eq("run-stale-1"), any(Duration.class)))
                 .thenReturn(true);
-        when(valueOps.get("cudx:runtime:session-lock:tenant-a:" + sessionId)).thenReturn("run-stale-1");
         when(agentRunMapper.selectList(any())).thenReturn(List.of(staleRun));
         when(agentRunMapper.update(any())).thenReturn(1);
 
@@ -93,7 +93,9 @@ class AgentRunRecoveryTest {
         assertEquals(1, recovered);
         verify(agentRunMapper, times(1)).update(any());
         verify(chatMessageMapper, times(1)).update(any());
-        verify(redisTemplate, times(1)).delete("cudx:runtime:session-lock:tenant-a:" + sessionId);
+        String key = "cudx:runtime:session-lock:tenant-a:" + sessionId;
+        verify(redisTemplate).execute(any(RedisScript.class), eq(List.of(key)), eq("run-stale-1"));
+        verify(redisTemplate, never()).delete(key);
     }
 
     @Test
