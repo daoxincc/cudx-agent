@@ -11,6 +11,7 @@ import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import type { KbChunkConfigState } from './KbStrategyConfigPanel.vue'
@@ -26,6 +27,7 @@ const emit = defineEmits<{
   'stats-changed': []
 }>()
 
+useDict('kb_doc_parse_status')
 const { t } = useI18n()
 
 const ACCEPT_FILE_TYPES = '.pdf,.docx,.xlsx,.pptx,.md,.txt,.html,.json,.csv,.yaml,.yml,.java,.py,.ts'

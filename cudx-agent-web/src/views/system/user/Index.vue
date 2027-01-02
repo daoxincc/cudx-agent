@@ -12,9 +12,12 @@ import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import UserForm from './Form.vue'
 
 defineOptions({ name: 'SystemUsersView' })
+
+useDict('sys_common_status')
 
 const authStore = useAuthStore()
 

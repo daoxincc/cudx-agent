@@ -11,9 +11,12 @@ import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import InstanceDetailDrawer from '@/views/workflow/tasks/InstanceDetailDrawer.vue'
 
 defineOptions({ name: 'WorkflowInstancesView' })
+
+useDict('wf_instance_status')
 
 const { t } = useI18n()
 const tableRef = ref<CudxTableInstance<WorkflowInstance> | null>(null)

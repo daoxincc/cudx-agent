@@ -75,4 +75,42 @@ describe('dict seed consistency', () => {
 
     expect(missing, `以下前端字典码未在 deploy/postgres/init.sql 中定义:\n${missing.join('\n')}`).toEqual([])
   })
+
+  it('ensures every CudxTable view using BizDictTag declares matching useDict codes for parallel barrier loading', () => {
+    const missingPreload: string[] = []
+
+    for (const [relPath, content] of Object.entries(sourceFiles)) {
+      if (!relPath.includes('/views/') || !relPath.endsWith('.vue')) continue
+      if (!/<CudxTable\b/.test(content)) continue
+
+      const tagCodes = new Set<string>()
+      for (const m of content.matchAll(/<BizDictTag\b[^>]*?\bcode="([a-z0-9_]+)"/g)) {
+        tagCodes.add(m[1])
+      }
+      if (tagCodes.size === 0) continue
+
+      const declared = new Set<string>()
+      for (const m of content.matchAll(/useDict\(([^)]+)\)/g)) {
+        for (const inner of m[1].matchAll(/'([a-z0-9_]+)'/g)) {
+          declared.add(inner[1])
+        }
+      }
+      for (const m of content.matchAll(/:dict-codes="\[([^\]]+)\]"/g)) {
+        for (const inner of m[1].matchAll(/'([a-z0-9_]+)'/g)) {
+          declared.add(inner[1])
+        }
+      }
+
+      for (const code of tagCodes) {
+        if (!declared.has(code)) {
+          missingPreload.push(`${relPath} 缺少 useDict('${code}') 声明`)
+        }
+      }
+    }
+
+    expect(
+      missingPreload,
+      `以下 CudxTable 页面使用了 BizDictTag 但未声明 useDict（会导致列表先出、字典标签空着再跳出）:\n${missingPreload.join('\n')}`
+    ).toEqual([])
+  })
 })

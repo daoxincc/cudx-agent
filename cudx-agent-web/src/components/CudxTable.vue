@@ -27,9 +27,11 @@ export interface CudxTableInstance<T extends Record<string, any> = Record<string
 </script>
 
 <script setup lang="ts" generic="T extends Record<string, any> = Record<string, any>">
-import { computed, onMounted, ref, useSlots, watch } from 'vue'
+import { computed, inject, onMounted, ref, useSlots, watch } from 'vue'
 import { i18n } from '@/locales'
 import { showApiError } from '@/utils/http'
+import { DICT_READY_INJECTION_KEY } from '@/composables/useDict'
+import { useDictStore } from '@/stores/dict'
 
 defineOptions({
   name: 'CudxTable',
@@ -71,6 +73,8 @@ const props = withDefaults(
     /** 托管请求失败时自动弹窗提示 */
     autoToastError?: boolean
     errorMessage?: string
+    /** 可选：本表格依赖的字典编码列表（也可由所在页面调用 useDict 自动注入），加载数据时并行等待就绪 */
+    dictCodes?: string[]
   }>(),
   {
     data: undefined,
@@ -95,7 +99,8 @@ const props = withDefaults(
     searchText: '',
     resetText: '',
     autoToastError: true,
-    errorMessage: ''
+    errorMessage: '',
+    dictCodes: undefined
   }
 )
 
@@ -120,6 +125,20 @@ const emit = defineEmits<{
 
 const slots = useSlots()
 const tableRef = ref<TableInstance | null>(null)
+const dictStore = useDictStore()
+const injectedDictReady = inject(DICT_READY_INJECTION_KEY, null)
+
+function waitDictReady(): Promise<void> {
+  const tasks: Promise<unknown>[] = []
+  if (injectedDictReady) {
+    tasks.push(injectedDictReady().catch(() => undefined))
+  }
+  if (props.dictCodes && props.dictCodes.length > 0) {
+    tasks.push(dictStore.ensureDicts(props.dictCodes).catch(() => undefined))
+  }
+  if (tasks.length === 0) return Promise.resolve()
+  return Promise.all(tasks).then(() => undefined)
+}
 
 const isManaged = computed(() => typeof props.request === 'function')
 const enablePagination = computed(() => props.pagination && !props.tree)
@@ -209,7 +228,7 @@ async function fetchData() {
   const seq = ++requestSeq
   innerLoading.value = true
   try {
-    const res = await props.request(buildRequestParams())
+    const [res] = await Promise.all([props.request(buildRequestParams()), waitDictReady()])
     if (seq !== requestSeq) return
     if (isPageResult(res)) {
       innerData.value = res.records || []

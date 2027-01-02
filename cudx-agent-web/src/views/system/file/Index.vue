@@ -12,10 +12,13 @@ import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import CudxFilePreview from '@/components/CudxFilePreview.vue'
 import UploadForm from './UploadForm.vue'
 
 defineOptions({ name: 'SystemFilesView' })
+
+useDict('file_access_level', 'file_biz_type')
 
 const tableRef = ref<CudxTableInstance<FileObjectItem> | null>(null)
 const uploadFormRef = ref<InstanceType<typeof UploadForm> | null>(null)

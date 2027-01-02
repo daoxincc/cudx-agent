@@ -12,6 +12,7 @@ import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import DetailDrawer from './DetailDrawer.vue'
 import {
   exportDataChangesFile,
@@ -22,6 +23,7 @@ import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'AuditDataChangesView' })
 
+useDict('audit_biz_module', 'audit_change_action', 'audit_operator_type')
 const router = useRouter()
 const tableRef = ref<CudxTableInstance<DataChangeAuditItem> | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)

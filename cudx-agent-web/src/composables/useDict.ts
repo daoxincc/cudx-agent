@@ -1,7 +1,15 @@
-import { onActivated, onDeactivated, ref, watch } from 'vue'
+import { inject, onActivated, onDeactivated, provide, ref, watch, type InjectionKey } from 'vue'
 import { useDictStore } from '@/stores/dict'
 import { logWarn } from '@/utils/errorLog'
 import type { DictOptionVO } from '@/api/dict'
+
+/**
+ * 页面级字典就绪屏障注入键。
+ * <p>
+ * 由 useDict 向当前页面子树提供，供 CudxTable 在列表加载期间与列表请求并行等待本页字典就绪，
+ * 避免列表先渲染、字典标签先空白占位后再跳出的二段式闪烁。
+ */
+export const DICT_READY_INJECTION_KEY: InjectionKey<() => Promise<void>> = Symbol('cudx-dict-ready')
 
 /**
  * 单字典编码订阅组合式函数（供 BizDictTag / BizDictSelect / BizDictRadio / BizDictCheckBox 复用）。
@@ -50,23 +58,35 @@ export function useDictCode(codeGetter: () => string, logScope: string) {
 /**
  * 业务页面数据字典快捷组合式函数。
  * <p>
- * 初始化时立即将指定字典编码并入微任务合批加载（命中 Pinia 缓存则零请求），
- * 并在 &lt;keep-alive&gt; 重新激活或缓存失效时自动补拉缺失字典。
+ * 特性：
+ * 1. 初始化时立即将指定字典编码并入微任务合批加载（命中 Pinia 缓存则零请求）；
+ * 2. 通过 provide 向子树内的 CudxTable 自动暴露就绪屏障（ready），使列表请求与字典请求并行等待，
+ *    列表首次渲染即完整展示中文彩色字典标签；
+ * 3. 在 &lt;keep-alive&gt; 重新激活或缓存失效时自动补拉缺失字典。
  */
 export function useDict(...codes: string[]) {
   const dictStore = useDictStore()
   const loading = ref(false)
   const normalizedCodes = Array.from(new Set(codes.map((c) => c?.trim()).filter(Boolean)))
   let active = true
+  let currentLoadPromise: Promise<void> = Promise.resolve()
 
-  async function load(force = false) {
-    if (!normalizedCodes.length) return
-    loading.value = true
-    try {
-      await dictStore.ensureDicts(normalizedCodes, force)
-    } finally {
-      loading.value = false
+  function load(force = false): Promise<void> {
+    if (!normalizedCodes.length) {
+      currentLoadPromise = Promise.resolve()
+      return currentLoadPromise
     }
+    loading.value = true
+    const task = dictStore
+      .ensureDicts(normalizedCodes, force)
+      .then(() => undefined)
+      .finally(() => {
+        if (currentLoadPromise === task) {
+          loading.value = false
+        }
+      })
+    currentLoadPromise = task
+    return task
   }
 
   function ensureIfMissing() {
@@ -76,8 +96,29 @@ export function useDict(...codes: string[]) {
     }
   }
 
+  /**
+   * 等待本组字典就绪（已全部缓存时 0ms 立即返回；异常已在 ensureDicts 内降级，永不 reject）。
+   */
+  function ready(): Promise<void> {
+    if (!normalizedCodes.length) return Promise.resolve()
+    if (normalizedCodes.every((c) => dictStore.hasLoaded(c))) {
+      return Promise.resolve()
+    }
+    if (loading.value) {
+      return currentLoadPromise
+    }
+    return load()
+  }
+
   // 在 setup 期立即触发并入同帧微任务合批，避免等待 onMounted 才发起请求导致与子组件产生竞态或首帧闪烁
   void load()
+
+  // 与上层已注入的字典就绪屏障组合，支持父页面 + 子 Tab 嵌套使用
+  const parentReady = inject(DICT_READY_INJECTION_KEY, null)
+  provide(DICT_READY_INJECTION_KEY, () => {
+    if (!parentReady) return ready()
+    return Promise.all([parentReady(), ready()]).then(() => undefined)
+  })
 
   watch(
     () => dictStore.cacheVersion,
@@ -110,6 +151,7 @@ export function useDict(...codes: string[]) {
   return {
     loading,
     load,
+    ready,
     items,
     getLabel,
     getTagType

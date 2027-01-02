@@ -3,6 +3,7 @@ import { KeepAlive, defineComponent, h, nextTick, onMounted, onUnmounted, onUpda
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import BizDictTag from '@/components/BizDictTag.vue'
+import CudxTable from '@/components/CudxTable.vue'
 import { useDict } from '@/composables/useDict'
 import { useDictStore } from '@/stores/dict'
 import { dictApi, type DictOptionVO } from '@/api/dict'
@@ -355,5 +356,85 @@ describe('BizDictTag', () => {
 
     expect(dictApi.getActiveData).toHaveBeenCalledTimes(2)
     expect(wrapper.find('.stub-el-tag').text()).toBe('已恢复')
+  })
+
+  it('holds CudxTable loading until page useDict finishes so rows render translated labels directly without skeleton flash', async () => {
+    let resolveDict!: (items: DictOptionVO[]) => void
+    vi.mocked(dictApi.getActiveData).mockImplementationOnce(
+      () =>
+        new Promise<DictOptionVO[]>((resolve) => {
+          resolveDict = resolve
+        })
+    )
+
+    const { StubElTag } = createTrackingElTag()
+    const StubElTable = defineComponent({
+      name: 'ElTable',
+      props: { data: Array },
+      setup(props, { slots }) {
+        return () =>
+          h(
+            'div',
+            { class: 'stub-el-table', 'data-rows': String(props.data?.length ?? 0) },
+            (props.data as Array<{ id: string; status: string }> | undefined)?.map((row) =>
+              h('div', { class: 'stub-row', key: row.id }, slots.default?.({ row }))
+            )
+          )
+      }
+    })
+
+    const ListPage = defineComponent({
+      setup() {
+        useDict('barrier_status')
+        const fetchList = () => Promise.resolve([{ id: '1', status: 'ENABLED' }])
+        return () =>
+          h(
+            CudxTable,
+            { request: fetchList, pagination: false },
+            {
+              default: () => h(BizDictTag, { code: 'barrier_status', value: 'ENABLED' })
+            }
+          )
+      }
+    })
+
+    const wrapper = mount(ListPage, {
+      global: {
+        directives: {
+          loading: {}
+        },
+        stubs: {
+          'el-tag': StubElTag,
+          'el-table': StubElTable,
+          'el-pagination': true,
+          'el-button': true
+        }
+      }
+    })
+
+    // 列表接口已同步 resolve，但字典尚未返回时，表格尚未把行数据暴露出来，避免出现空白标签占位
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+    expect(wrapper.find('.stub-el-table').attributes('data-rows')).toBe('0')
+    expect(wrapper.findAll('.biz-dict-skeleton')).toHaveLength(0)
+
+    // 字典返回后，列表行与中文标签一步到位同时呈现
+    resolveDict([
+      {
+        dictCode: 'barrier_status',
+        label: '已启用',
+        value: 'ENABLED',
+        tagType: 'success',
+        cssClass: '',
+        isDefault: true,
+        sortOrder: 1
+      }
+    ])
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+
+    expect(wrapper.find('.stub-el-table').attributes('data-rows')).toBe('1')
+    expect(wrapper.findAll('.biz-dict-skeleton')).toHaveLength(0)
+    expect(wrapper.find('.stub-el-tag').text()).toBe('已启用')
   })
 })

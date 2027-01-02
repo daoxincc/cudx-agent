@@ -11,11 +11,13 @@ import { formatDateTime } from '@/utils/date'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 
 defineProps<{
   orgTree: OrgTreeNode[]
 }>()
 
+useDict('ai_usage_scene')
 const { t } = useI18n()
 const tableRef = ref<CudxTableInstance | null>(null)
 const query = reactive({

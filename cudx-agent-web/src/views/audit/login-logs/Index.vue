@@ -10,6 +10,7 @@ import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import DetailDrawer from './DetailDrawer.vue'
 import SessionPolicyDialog from './SessionPolicyDialog.vue'
 import {
@@ -22,6 +23,7 @@ import { showApiError } from '@/utils/http'
 
 defineOptions({ name: 'AuditLoginLogsView' })
 
+useDict('audit_login_event_type', 'audit_login_method', 'audit_login_status')
 const route = useRoute()
 const tableRef = ref<CudxTableInstance<LoginLogAuditItem> | null>(null)
 const detailDrawerRef = ref<InstanceType<typeof DetailDrawer> | null>(null)

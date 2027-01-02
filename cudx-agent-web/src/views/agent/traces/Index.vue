@@ -9,6 +9,7 @@ import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxCopyText from '@/components/CudxCopyText.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import MetricsPanel from './MetricsPanel.vue'
 import TraceDetailDrawer from './TraceDetailDrawer.vue'
 import { formatDateTime } from '@/utils/date'
@@ -23,6 +24,7 @@ import {
 
 defineOptions({ name: 'AgentTracesView' })
 
+useDict('agent_trace_source_scene', 'agent_trace_status')
 const { t } = useI18n()
 const route = useRoute()
 const tableRef = ref<{ reload: (resetPage?: boolean) => void } | null>(null)

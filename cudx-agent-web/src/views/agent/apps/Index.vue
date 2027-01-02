@@ -13,9 +13,12 @@ import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import { useDict } from '@/composables/useDict'
 import AppConfigDrawer from './AppConfigDrawer.vue'
 
 defineOptions({ name: 'AgentAppsView' })
+
+const { ready: dictReady } = useDict('ai_app_mode', 'ai_visibility_scope')
 
 const loading = ref(false)
 const keyword = ref('')
@@ -38,7 +41,11 @@ const form = reactive({
 async function loadApps() {
   loading.value = true
   try {
-    apps.value = await agentAppApi.listApps(keyword.value.trim() || undefined)
+    const [list] = await Promise.all([
+      agentAppApi.listApps(keyword.value.trim() || undefined),
+      dictReady()
+    ])
+    apps.value = list
   } catch (err: any) {
     // 加载 Agent 应用列表失败
     showApiError(err, t('agent.apps.loadFailed'))
