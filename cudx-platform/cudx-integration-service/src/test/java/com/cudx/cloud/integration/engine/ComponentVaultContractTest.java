@@ -2,6 +2,7 @@ package com.cudx.cloud.integration.engine;
 
 import com.cudx.cloud.api.integration.enums.IntegrationAuthType;
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.integration.config.IntegrationSecurityProperties;
 import com.cudx.cloud.integration.entity.IntEndpointEntity;
 import com.cudx.cloud.integration.entity.IntSystemEntity;
@@ -12,6 +13,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.core.type.TypeReference;
@@ -27,6 +30,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,8 +46,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** ComponentVault 目标系统离线契约测试（基于 {@link RestProtocolAdapter} 与本地回环模拟 HTTP 服务）。 */
 class ComponentVaultContractTest {
 
+    private static final Logger log = LoggerFactory.getLogger(ComponentVaultContractTest.class);
+
     private static final int HTTP_OK = 200;
+    private static final int HTTP_INTERNAL_ERROR = 500;
+    private static final int HTTP_NO_RESPONSE = 0;
     private static final int TIMEOUT_MS = 5_000;
+    private static final int READ_TIMEOUT_MS = 1_000;
+    private static final long LATCH_WAIT_SECONDS = 10L;
     private static final String API_TOKEN_HEADER = "X-API-Token";
     private static final String CONTENT_TYPE_HEADER = "Content-Type";
     private static final String FAKE_TOKEN = "cv-offline-fake-token";
@@ -48,13 +62,33 @@ class ComponentVaultContractTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicReference<CapturedRequest> lastRequest = new AtomicReference<>();
+    private final AtomicInteger requestCount = new AtomicInteger();
     private final AtomicReference<String> nextReply = new AtomicReference<>();
+    private final AtomicReference<MockFaultMode> faultMode = new AtomicReference<>(MockFaultMode.NORMAL);
+    private final AtomicReference<HangControl> hangControl = new AtomicReference<>();
     private RestProtocolAdapter adapter;
+    private ExecutorService serverExecutor;
     private HttpServer mockServer;
     private IntSystemEntity system;
 
     /** 模拟服务捕获的出站 HTTP 请求快照。 */
     private record CapturedRequest(String method, URI uri, Headers headers, String body) {}
+
+    /** 本地模拟服务端的故障注入模式。 */
+    private enum MockFaultMode {
+        /** 正常返回预设 JSON 响应。 */
+        NORMAL,
+        /** 完整读取请求体后直接断开连接且不返回任何响应。 */
+        DROP_WITHOUT_RESPONSE,
+        /** 完整读取请求体后阻塞至测试线程显式释放，用于触发客户端读超时。 */
+        HANG_UNTIL_RELEASED
+    }
+
+    /** 阻塞故障注入所需的同步栅栏集合（避免固定 sleep 并确保服务端线程完全退出）。 */
+    private record HangControl(
+            CountDownLatch releaseHang,
+            CountDownLatch handlerFinished
+    ) {}
 
     /** 启动本地回环模拟服务并初始化 {@link RestProtocolAdapter}。 */
     @BeforeEach
@@ -63,7 +97,15 @@ class ComponentVaultContractTest {
         props.setStrictExternalOnly(false);
         props.setMaxTimeoutMs(TIMEOUT_MS * 2);
         adapter = new RestProtocolAdapter(objectMapper, props);
+        requestCount.set(0);
+        lastRequest.set(null);
+        nextReply.set(null);
+        faultMode.set(MockFaultMode.NORMAL);
+        hangControl.set(null);
+        serverExecutor = UserContextHolder.wrapExecutor(Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("cv-mock-http-", 0).factory()));
         mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        mockServer.setExecutor(serverExecutor);
         mockServer.createContext(COMPONENTS_PATH, this::handleMockRequest);
         mockServer.start();
         system = new IntSystemEntity();
@@ -74,13 +116,26 @@ class ComponentVaultContractTest {
         system.setTimeoutMs(TIMEOUT_MS);
     }
 
-    /** 停止本地回环模拟服务并清理状态。 */
+    /** 停止本地回环模拟服务、关闭虚拟线程执行器并清理状态。 */
     @AfterEach
-    void tearDown() {
+    void tearDown() throws InterruptedException {
+        // 优先唤醒可能仍处于阻塞状态的模拟服务端处理线程，防止停机挂起
+        HangControl pendingHang = hangControl.getAndSet(null);
+        if (pendingHang != null) {
+            pendingHang.releaseHang().countDown();
+        }
         if (mockServer != null) {
             mockServer.stop(0);
             mockServer = null;
         }
+        if (serverExecutor != null) {
+            serverExecutor.shutdownNow();
+            boolean terminated = serverExecutor.awaitTermination(LATCH_WAIT_SECONDS, TimeUnit.SECONDS);
+            serverExecutor = null;
+            assertTrue(terminated, "模拟 HTTP 服务端执行器未在预期时间内终止");
+        }
+        faultMode.set(MockFaultMode.NORMAL);
+        requestCount.set(0);
         lastRequest.set(null);
         nextReply.set(null);
     }
@@ -152,6 +207,62 @@ class ComponentVaultContractTest {
         assertOkFalseFails(true, Map.of("actionId", "FAKE-ACT-DUP-001"));
     }
 
+    /** 验证创建元器件时服务端完整收到 POST 后断开无响应：请求仅发送 1 次、请求合法、判失败且归类为通信异常。 */
+    @Test
+    @DisplayName("POST /api/components 服务端完整收包后断开无响应应判失败且不重试")
+    void createTestComponent_serverClosesAfterReceivingPost_failsAsTransportDisconnectWithoutRetry() {
+        String actionId = "FAKE-ACT-DROP-001";
+        String expectedName = "CUDX-SIT-TEST-" + actionId;
+        Map<String, Object> params = Map.of("actionId", actionId, "bom_id", "FAKE-BOM", "quantity", 999);
+        faultMode.set(MockFaultMode.DROP_WITHOUT_RESPONSE);
+
+        ProtocolExecutionResult result = executeCreate(params, TIMEOUT_MS);
+
+        assertEquals(1, requestCount.get());
+        assertCreateRequest(expectedName);
+        assertFalse(result.success());
+        assertEquals(HTTP_NO_RESPONSE, result.statusCode());
+        assertEquals("", result.responseBody());
+        assertTrue(result.extractedData().isEmpty());
+        assertTrue(result.errorMessage().contains("通信异常"));
+        assertFalse(result.errorMessage().contains("超时"));
+        assertFalse(result.errorMessage().contains("连接被拒绝"));
+    }
+
+    /** 验证创建元器件时服务端完整收到 POST 后阻塞至读超时：请求仅发送 1 次、请求合法、判失败且归类为响应超时。 */
+    @Test
+    @DisplayName("POST /api/components 服务端收包后阻塞至读超时应判超时失败且不重试")
+    void createTestComponent_serverHangsUntilReadTimeout_failsAsResponseTimeoutWithoutRetry()
+            throws InterruptedException {
+        String actionId = "FAKE-ACT-TIMEOUT-001";
+        String expectedName = "CUDX-SIT-TEST-" + actionId;
+        Map<String, Object> params = Map.of("actionId", actionId, "bom_id", "FAKE-BOM", "quantity", 999);
+        HangControl control = new HangControl(new CountDownLatch(1), new CountDownLatch(1));
+        hangControl.set(control);
+        faultMode.set(MockFaultMode.HANG_UNTIL_RELEASED);
+
+        ProtocolExecutionResult result;
+        try {
+            result = executeCreate(params, READ_TIMEOUT_MS);
+            assertEquals(1, requestCount.get(),
+                    "模拟服务端应在超时前完整捕获 POST 请求");
+        } finally {
+            control.releaseHang().countDown();
+        }
+        assertTrue(control.handlerFinished().await(LATCH_WAIT_SECONDS, TimeUnit.SECONDS),
+                "释放阻塞后模拟服务端处理线程应及时退出");
+
+        assertEquals(1, requestCount.get());
+        assertCreateRequest(expectedName);
+        assertFalse(result.success());
+        assertEquals(HTTP_NO_RESPONSE, result.statusCode());
+        assertEquals("", result.responseBody());
+        assertTrue(result.extractedData().isEmpty());
+        assertTrue(result.errorMessage().contains("响应超时"));
+        assertFalse(result.errorMessage().contains("通信异常"));
+        assertFalse(result.errorMessage().contains("连接被拒绝"));
+    }
+
     /**
      * 校验创建请求的固定零库存无 BOM 契约以及响应提取结果。
      *
@@ -160,6 +271,20 @@ class ComponentVaultContractTest {
      * @param expectedName 期望的测试件名称
      */
     private void assertCreateRequestAndResult(ProtocolExecutionResult result, String expectedId, String expectedName) {
+        assertCreateRequest(expectedName);
+        assertTrue(result.success());
+        assertEquals(HTTP_OK, result.statusCode());
+        assertEquals(expectedId, assertInstanceOf(String.class, result.extractedData().get("id")));
+        assertEquals(expectedName, result.extractedData().get("name"));
+        assertEquals(0, result.extractedData().get("quantity"));
+    }
+
+    /**
+     * 校验出站创建元器件 POST 请求的方法、路径、假凭据请求头与固定零库存无 BOM 请求体。
+     *
+     * @param expectedName 期望的测试件名称
+     */
+    private void assertCreateRequest(String expectedName) {
         CapturedRequest captured = lastRequest.get();
         assertNotNull(captured);
         assertEquals("POST", captured.method());
@@ -174,11 +299,6 @@ class ComponentVaultContractTest {
         assertEquals(0, payload.get("quantity"));
         assertEquals(0, payload.get("min_quantity"));
         assertTrue(assertInstanceOf(List.class, payload.get("locations")).isEmpty());
-        assertTrue(result.success());
-        assertEquals(HTTP_OK, result.statusCode());
-        assertEquals(expectedId, assertInstanceOf(String.class, result.extractedData().get("id")));
-        assertEquals(expectedName, result.extractedData().get("name"));
-        assertEquals(0, result.extractedData().get("quantity"));
     }
 
     /**
@@ -204,11 +324,34 @@ class ComponentVaultContractTest {
      */
     private ProtocolExecutionResult execute(boolean create, Map<String, Object> params, String replyJson) {
         nextReply.set(replyJson);
+        return executeEndpoint(buildEndpoint(create, TIMEOUT_MS), params);
+    }
+
+    /**
+     * 使用指定超时时间执行一次创建元器件离线请求（供故障注入用例复用）。
+     *
+     * @param params    业务参数
+     * @param timeoutMs 本次请求的接口级超时毫秒数
+     * @return 协议执行结果
+     */
+    private ProtocolExecutionResult executeCreate(Map<String, Object> params, int timeoutMs) {
+        nextReply.set(null);
+        return executeEndpoint(buildEndpoint(true, timeoutMs), params);
+    }
+
+    /**
+     * 按测试契约构造列表查询或专用测试件创建接口定义。
+     *
+     * @param create    是否构造创建接口（{@code false} 构造列表查询接口）
+     * @param timeoutMs 接口级超时毫秒数
+     * @return 接口实体定义
+     */
+    private IntEndpointEntity buildEndpoint(boolean create, int timeoutMs) {
         IntEndpointEntity ep = new IntEndpointEntity();
         ep.setProtocol(IntegrationProtocol.REST.name());
         ep.setPath(COMPONENTS_PATH);
         ep.setSuccessRule("{\"path\":\"ok\",\"equals\":true}");
-        ep.setTimeoutMs(TIMEOUT_MS);
+        ep.setTimeoutMs(timeoutMs);
         ep.setControlledWriteAction(create);
         ep.setEndpointCode(create ? "component_vault_test_create" : "component_vault_list");
         ep.setHttpMethod(create ? "POST" : "GET");
@@ -222,12 +365,23 @@ class ComponentVaultContractTest {
             ep.setExtractRules("{\"records\":\"data.records\",\"current\":\"data.current\","
                     + "\"size\":\"data.size\",\"total\":\"data.total\",\"pages\":\"data.pages\"}");
         }
-        AuthResolver.ResolvedAuth auth = new AuthResolver.ResolvedAuth(Map.of(API_TOKEN_HEADER, FAKE_TOKEN), Map.of());
-        return adapter.execute(new ProtocolExecutionContext(system, ep, auth, params, Map.of()));
+        return ep;
     }
 
     /**
-     * 处理本地模拟请求：捕获请求快照并返回预设 JSON 响应。
+     * 携带离线假凭据执行指定接口定义。
+     *
+     * @param endpoint 接口实体定义
+     * @param params   业务参数
+     * @return 协议执行结果
+     */
+    private ProtocolExecutionResult executeEndpoint(IntEndpointEntity endpoint, Map<String, Object> params) {
+        AuthResolver.ResolvedAuth auth = new AuthResolver.ResolvedAuth(Map.of(API_TOKEN_HEADER, FAKE_TOKEN), Map.of());
+        return adapter.execute(new ProtocolExecutionContext(system, endpoint, auth, params, Map.of()));
+    }
+
+    /**
+     * 处理本地模拟请求：完整接收请求并记录快照，按当前故障模式返回预设 JSON、直接断开或阻塞等待释放。
      *
      * @param exchange HTTP 交换对象
      * @throws IOException 读写流异常时抛出
@@ -240,10 +394,39 @@ class ComponentVaultContractTest {
         Headers copied = new Headers();
         copied.putAll(exchange.getRequestHeaders());
         lastRequest.set(new CapturedRequest(exchange.getRequestMethod(), exchange.getRequestURI(), copied, body));
+        requestCount.incrementAndGet();
+
+        MockFaultMode mode = faultMode.get();
+        if (mode == MockFaultMode.DROP_WITHOUT_RESPONSE) {
+            // 完整收包后不发送任何状态行与响应体，直接关闭底层连接模拟服务端异常断连
+            exchange.close();
+            return;
+        }
+        if (mode == MockFaultMode.HANG_UNTIL_RELEASED) {
+            HangControl control = hangControl.get();
+            try {
+                if (control != null) {
+                    boolean released = control.releaseHang().await(LATCH_WAIT_SECONDS, TimeUnit.SECONDS);
+                    if (!released) {
+                        log.warn("模拟服务端阻塞等待超过保护上限 {} 秒，主动关闭连接", LATCH_WAIT_SECONDS);
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                log.debug("模拟服务端阻塞等待被中断，准备关闭连接: reason={}", ex.getMessage());
+            } finally {
+                exchange.close();
+                if (control != null) {
+                    control.handlerFinished().countDown();
+                }
+            }
+            return;
+        }
+
         String reply = nextReply.get();
         byte[] bytes = (reply != null ? reply : "{\"ok\":false}").getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add(CONTENT_TYPE_HEADER, "application/json; charset=UTF-8");
-        exchange.sendResponseHeaders(reply != null ? HTTP_OK : 500, bytes.length);
+        exchange.sendResponseHeaders(reply != null ? HTTP_OK : HTTP_INTERNAL_ERROR, bytes.length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(bytes);
         }
