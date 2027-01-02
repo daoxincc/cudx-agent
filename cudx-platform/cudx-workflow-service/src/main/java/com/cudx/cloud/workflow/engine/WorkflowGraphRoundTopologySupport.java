@@ -7,7 +7,7 @@ import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
-import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
+import com.cudx.cloud.workflow.support.ExactNumberMapDeserializer;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.type.TypeReference;

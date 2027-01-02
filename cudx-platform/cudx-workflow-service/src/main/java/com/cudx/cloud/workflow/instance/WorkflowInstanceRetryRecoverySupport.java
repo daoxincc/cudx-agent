@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.service.impl;
+package com.cudx.cloud.workflow.instance;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -14,7 +14,7 @@ import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.util.JsonSupport;
-import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
@@ -23,7 +23,7 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
-import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
+import com.cudx.cloud.workflow.support.ExactNumberMapDeserializer;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
@@ -48,7 +48,7 @@ import java.util.UUID;
  * 聚合待补跑节点集合并驱动流程引擎精准增量重试。
  */
 @Slf4j
-final class WorkflowInstanceRetryRecoverySupport {
+public final class WorkflowInstanceRetryRecoverySupport {
 
     private static final String JSONB_TYPE_HANDLER_MAPPING =
             "typeHandler=" + PgJsonbStringTypeHandler.class.getName();
@@ -70,7 +70,7 @@ final class WorkflowInstanceRetryRecoverySupport {
      * @param objectMapper           JSON 序列化与反序列化器
      * @param controlledActionMapper 受控外部动作数据访问器（可选）
      */
-    WorkflowInstanceRetryRecoverySupport(
+    public WorkflowInstanceRetryRecoverySupport(
             WfDefinitionVersionMapper versionMapper,
             WfInstanceMapper instanceMapper,
             WfNodeExecutionMapper nodeExecutionMapper,
@@ -93,7 +93,7 @@ final class WorkflowInstanceRetryRecoverySupport {
      * @param instanceId 待重试的流程实例 ID
      * @return 重试推进后的最新流程实例实体
      */
-    WfInstanceEntity retryFailedInstance(UserContext user, UUID instanceId) {
+    public WfInstanceEntity retryFailedInstance(UserContext user, UUID instanceId) {
         instanceMapper.lockInstanceExclusive(instanceId);
         WfInstanceEntity instance = instanceMapper.selectOne(
                 new LambdaQueryWrapper<WfInstanceEntity>()

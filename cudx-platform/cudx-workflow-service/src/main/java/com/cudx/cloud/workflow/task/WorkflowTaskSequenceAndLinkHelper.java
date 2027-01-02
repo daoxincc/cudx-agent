@@ -7,7 +7,7 @@ import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.api.workflow.enums.WorkflowTaskStatus;
 import com.cudx.cloud.common.util.UuidV7Util;
-import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.engine.model.ApprovalNumericConfig;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;

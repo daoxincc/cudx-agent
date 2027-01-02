@@ -3,7 +3,7 @@ package com.cudx.cloud.workflow.form;
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.exception.BusinessException;
-import com.cudx.cloud.workflow.engine.WorkflowTextNormalizer;
+import com.cudx.cloud.workflow.support.WorkflowTextNormalizer;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.enums.TaskTimeoutAction;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;

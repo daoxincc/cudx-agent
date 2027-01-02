@@ -10,10 +10,12 @@ import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
+import com.cudx.cloud.workflow.listener.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.type.ObjectTypeHandler;
 import org.junit.jupiter.api.BeforeAll;
@@ -423,7 +425,7 @@ class WorkflowEngineTest {
         String sqlSet = captor.getValue().getSqlSet();
         assertTrue(sqlSet != null && sqlSet.contains("error_message"), "应显式清空 error_message，实际 sqlSet=" + sqlSet);
         assertTrue(sqlSet.contains("finished_at"), "应显式清空 finished_at，实际 sqlSet=" + sqlSet);
-        assertTrue(sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"));
+        assertTrue(sqlSet.contains("typeHandler=" + PgJsonbStringTypeHandler.class.getName()));
         org.junit.jupiter.api.Assertions.assertNull(instance.getErrorMessage());
         org.junit.jupiter.api.Assertions.assertNull(instance.getFinishedAt());
     }

@@ -1,5 +1,6 @@
 package com.cudx.cloud.workflow.service;
 
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
 import com.cudx.cloud.common.api.PageResult;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.workflow.dto.PublishDefinitionRequest;
@@ -109,4 +110,14 @@ public interface WorkflowDefinitionService {
      * @param id   流程定义 ID
      */
     void delete(UserContext user, UUID id);
+
+    /**
+     * 查询指定工作流发布版本中全部 AI 节点的生产执行与输出契约。
+     *
+     * @param definitionId 流程定义 ID
+     * @param version      已发布的流程版本号
+     * @param tenantId     租户 ID
+     * @return 该版本内 AI 节点契约列表
+     */
+    List<WorkflowAiNodeContractDTO> listAiNodeContracts(UUID definitionId, Integer version, String tenantId);
 }

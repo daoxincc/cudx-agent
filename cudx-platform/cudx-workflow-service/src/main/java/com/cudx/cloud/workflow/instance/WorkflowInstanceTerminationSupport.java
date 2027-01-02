@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.service.impl;
+package com.cudx.cloud.workflow.instance;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -11,7 +11,7 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.BuiltInRoleConstants;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
-import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
@@ -31,7 +31,7 @@ import java.util.UUID;
  * 负责在已开启事务的上下文中按固定锁序（{@code wf_instance -> wf_controlled_action}）校验在途或已生效受控外部动作，
  * 取消尚未执行的受控动作、人工审批任务与活跃节点执行记录，并将流程实例标记为已终止（CANCELLED）。
  */
-final class WorkflowInstanceTerminationSupport {
+public final class WorkflowInstanceTerminationSupport {
 
     private final WfInstanceMapper instanceMapper;
     private final WfNodeExecutionMapper nodeExecutionMapper;
@@ -46,7 +46,7 @@ final class WorkflowInstanceTerminationSupport {
      * @param taskMapper             人工任务数据访问器
      * @param controlledActionMapper 受控外部动作数据访问器（可选）
      */
-    WorkflowInstanceTerminationSupport(
+    public WorkflowInstanceTerminationSupport(
             WfInstanceMapper instanceMapper,
             WfNodeExecutionMapper nodeExecutionMapper,
             WfTaskMapper taskMapper,
@@ -65,7 +65,7 @@ final class WorkflowInstanceTerminationSupport {
      * @param instanceId 待终止的流程实例 ID
      * @param reason     终止原因说明
      */
-    void terminateInstance(UserContext user, UUID instanceId, String reason) {
+    public void terminateInstance(UserContext user, UUID instanceId, String reason) {
         instanceMapper.lockInstanceExclusive(instanceId);
         WfInstanceEntity instance = instanceMapper.selectOne(
                 new LambdaQueryWrapper<WfInstanceEntity>()

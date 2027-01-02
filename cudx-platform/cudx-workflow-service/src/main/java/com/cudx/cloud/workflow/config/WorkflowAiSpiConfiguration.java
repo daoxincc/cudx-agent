@@ -1,7 +1,9 @@
-package com.cudx.cloud.workflow.engine.spi;
+package com.cudx.cloud.workflow.config;
 
 import com.cudx.cloud.api.workflow.ai.WorkflowAiExecutionClient;
 import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
+import com.cudx.cloud.workflow.engine.spi.RemoteAgentRuntimeAiInvoker;
+import com.cudx.cloud.workflow.engine.spi.WorkflowAiInvoker;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;

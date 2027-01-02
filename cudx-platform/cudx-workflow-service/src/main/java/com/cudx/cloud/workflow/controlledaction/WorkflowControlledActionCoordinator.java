@@ -6,6 +6,8 @@ import com.cudx.cloud.api.workflow.ai.WorkflowReleaseBundleClient;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.common.security.DataScopeValidator;
+import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
@@ -657,6 +659,23 @@ public class WorkflowControlledActionCoordinator {
                 .set(WfControlledActionEntity::getExternalMessage, reason)
                 .set(WfControlledActionEntity::getUpdatedAt, now));
         writebackRecoverySupport.resumeWorkflowForAction(action, false, reason, Map.of());
+    }
+
+    /**
+     * 查询当前登录用户有权访问的单条受控动作详情（校验租户与数据权限范围）。
+     *
+     * @param user     当前已认证用户上下文
+     * @param actionId 受控动作 ID
+     * @return 校验通过的受控动作实体
+     */
+    public WfControlledActionEntity getAuthorizedAction(UserContext user, UUID actionId) {
+        WfControlledActionEntity action = actionMapper.selectById(actionId);
+        if (action == null || user == null || !user.tenantId().equals(action.getTenantId())) {
+            // 受控动作不存在
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
+        }
+        DataScopeValidator.assertCanAccess(action.getOrgId(), action.getStarterId());
+        return action;
     }
 
     /**

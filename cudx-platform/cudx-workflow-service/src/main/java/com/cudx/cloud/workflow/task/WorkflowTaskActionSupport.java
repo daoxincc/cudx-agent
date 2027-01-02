@@ -21,7 +21,7 @@ import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
 import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.dto.WorkflowPageQuery;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
-import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
+import com.cudx.cloud.workflow.listener.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;

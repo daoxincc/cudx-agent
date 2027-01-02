@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.service.impl;
+package com.cudx.cloud.workflow.instance;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.api.workflow.ai.WorkflowActiveBundleSnapshot;
@@ -51,7 +51,7 @@ import java.util.UUID;
  * 审计轨迹登记与 Outbox 降级补偿，以及发起请求的幂等反查与参数摘要校验。
  */
 @Slf4j
-final class WorkflowInstanceStartSupport {
+public final class WorkflowInstanceStartSupport {
 
     private final WfDefinitionMapper definitionMapper;
     private final WfDefinitionVersionMapper versionMapper;
@@ -74,7 +74,7 @@ final class WorkflowInstanceStartSupport {
      * @param releaseBundleClient 试点发布包与 Trace 控制面客户端（可选）
      * @param outboxMapper        Outbox 事件数据访问器（可选）
      */
-    WorkflowInstanceStartSupport(
+    public WorkflowInstanceStartSupport(
             WfDefinitionMapper definitionMapper,
             WfDefinitionVersionMapper versionMapper,
             WfInstanceMapper instanceMapper,
@@ -101,7 +101,7 @@ final class WorkflowInstanceStartSupport {
      * @param version      最终生效的流程定义版本快照
      * @param graph        最终生效的流程 DAG 图
      */
-    record ResolvedStartVersion(
+    public record ResolvedStartVersion(
             WorkflowActiveBundleSnapshot activeBundle,
             WfDefinitionVersionEntity version,
             WorkflowGraph graph
@@ -114,7 +114,7 @@ final class WorkflowInstanceStartSupport {
      * @param definitionId 流程定义 ID
      * @return 流程发起元数据视图对象
      */
-    WorkflowStartMetaVO getStartMeta(String tenantId, UUID definitionId) {
+    public WorkflowStartMetaVO getStartMeta(String tenantId, UUID definitionId) {
         WfDefinitionEntity def = definitionMapper.selectOne(
                 new LambdaQueryWrapper<WfDefinitionEntity>()
                         .eq(WfDefinitionEntity::getTenantId, normalizeTenant(tenantId))
@@ -152,7 +152,7 @@ final class WorkflowInstanceStartSupport {
      * @param req  流程发起请求参数
      * @return 发起并推进后的流程实例实体
      */
-    WfInstanceEntity startInstance(UserContext user, StartInstanceRequest req) {
+    public WfInstanceEntity startInstance(UserContext user, StartInstanceRequest req) {
         if (req == null || req.definitionId() == null) {
             // 流程定义 ID 不能为空
             throw BusinessException.of(WorkflowErrorCode.DEFINITION_ID_REQUIRED);
@@ -694,7 +694,7 @@ final class WorkflowInstanceStartSupport {
      * @param formMap      校验过滤后的表单数据
      * @return SHA-256 十六进制摘要
      */
-    String computeStartRequestDigest(
+    public String computeStartRequestDigest(
             UUID definitionId,
             String bizKey,
             String title,

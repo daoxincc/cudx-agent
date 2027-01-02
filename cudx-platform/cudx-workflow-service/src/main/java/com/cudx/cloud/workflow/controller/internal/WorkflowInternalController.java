@@ -1,50 +1,35 @@
 package com.cudx.cloud.workflow.controller.internal;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
-import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
-import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.R;
-import com.cudx.cloud.common.exception.BusinessException;
-import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
-import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
-import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
-import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
+import com.cudx.cloud.workflow.service.WorkflowDefinitionService;
 import io.swagger.v3.oas.annotations.Hidden;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import tools.jackson.databind.ObjectMapper;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
  * 工作流内部契约控制器（仅供内网 {@code @HttpExchange} 调用，网关已阻断 {@code /api/v1/workflow/internal/**}）。
  */
-@Slf4j
 @Hidden
 @RestController
 @RequestMapping("/workflow/internal")
 public class WorkflowInternalController {
 
-    private final WfDefinitionVersionMapper versionMapper;
-    private final ObjectMapper objectMapper;
+    private final WorkflowDefinitionService definitionService;
 
     /**
      * 构造工作流内部契约控制器。
      *
-     * @param versionMapper 流程发布版本快照 Mapper
-     * @param objectMapper  Jackson 3 对象映射器
+     * @param definitionService 流程定义与版本服务
      */
-    public WorkflowInternalController(WfDefinitionVersionMapper versionMapper, ObjectMapper objectMapper) {
-        this.versionMapper = versionMapper;
-        this.objectMapper = objectMapper;
+    public WorkflowInternalController(WorkflowDefinitionService definitionService) {
+        this.definitionService = definitionService;
     }
 
     /**
@@ -61,35 +46,6 @@ public class WorkflowInternalController {
             @PathVariable("version") Integer version,
             @RequestParam("tenantId") String tenantId
     ) {
-        String safeTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : "default";
-        WfDefinitionVersionEntity ver = versionMapper.selectOne(
-                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
-                        .eq(WfDefinitionVersionEntity::getTenantId, safeTenant)
-                        .eq(WfDefinitionVersionEntity::getDefinitionId, definitionId)
-                        .eq(WfDefinitionVersionEntity::getVersion, version));
-        if (ver == null || ver.getGraphJson() == null || ver.getGraphJson().isBlank()) {
-            // 指定工作流发布版本不存在: definitionId={0}, version={1}
-            throw BusinessException.of(WorkflowErrorCode.VERSION_NOT_FOUND, definitionId, version);
-        }
-        WorkflowGraph graph;
-        try {
-            graph = objectMapper.readValue(ver.getGraphJson(), WorkflowGraph.class);
-        } catch (Exception ex) {
-            log.warn("解析工作流版本流程图 JSON 失败: definitionId={}, version={}, error={}",
-                    definitionId, version, ex.getMessage());
-            // 工作流版本流程图解析失败
-            throw BusinessException.of(WorkflowErrorCode.VERSION_GRAPH_PARSE_FAILED);
-        }
-        List<WorkflowAiNodeContractDTO> contracts = new ArrayList<>();
-        if (graph != null && graph.nodes() != null) {
-            for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
-                if (node == null || !WorkflowNodeType.AI_AGENT.name().equalsIgnoreCase(node.type())) {
-                    continue;
-                }
-                contracts.add(WorkflowAiNodeRequestBuilder.fromNodeConfig(
-                        node.id(), node.label(), node.safeConfig()));
-            }
-        }
-        return R.ok(contracts);
+        return R.ok(definitionService.listAiNodeContracts(definitionId, version, tenantId));
     }
 }

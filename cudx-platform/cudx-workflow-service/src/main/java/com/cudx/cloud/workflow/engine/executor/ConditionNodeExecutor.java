@@ -5,7 +5,7 @@ import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.NodeExecutor;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
-import com.cudx.cloud.workflow.engine.WorkflowTextNormalizer;
+import com.cudx.cloud.workflow.support.WorkflowTextNormalizer;
 import com.cudx.cloud.workflow.enums.ConditionOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

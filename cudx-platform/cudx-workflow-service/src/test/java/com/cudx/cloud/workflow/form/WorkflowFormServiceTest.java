@@ -5,6 +5,7 @@ import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.workflow.engine.WorkflowGraphValidator;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
+import com.cudx.cloud.workflow.support.ExactNumberMapDeserializer;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 

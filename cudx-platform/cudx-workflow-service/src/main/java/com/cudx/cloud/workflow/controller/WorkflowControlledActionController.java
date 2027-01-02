@@ -2,15 +2,13 @@ package com.cudx.cloud.workflow.controller;
 
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
-import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
-import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.RequirePermission;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
+import com.cudx.cloud.workflow.controlledaction.WorkflowControlledActionCoordinator;
 import com.cudx.cloud.workflow.dto.ReconcileActionRequest;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
-import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
-import com.cudx.cloud.workflow.controlledaction.WorkflowControlledActionCoordinator;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -31,36 +29,37 @@ import java.util.UUID;
 @RequestMapping("/workflow/actions")
 public class WorkflowControlledActionController {
 
-    private final WfControlledActionMapper actionMapper;
     private final WorkflowControlledActionCoordinator coordinator;
 
-    public WorkflowControlledActionController(
-            WfControlledActionMapper actionMapper,
-            WorkflowControlledActionCoordinator coordinator
-    ) {
-        this.actionMapper = actionMapper;
+    /**
+     * 构造受控动作管理控制器。
+     *
+     * @param coordinator 受控动作状态机协调器
+     */
+    public WorkflowControlledActionController(WorkflowControlledActionCoordinator coordinator) {
         this.coordinator = coordinator;
     }
 
     /**
      * 查询单条受控动作详情（校验租户与数据权限范围）。
+     *
+     * @param actionId 受控动作 ID
+     * @return 受控动作详情
      */
     @Operation(summary = "查询受控动作详情")
     @RequirePermission("workflow:instance:query")
     @GetMapping("/{actionId}")
     public R<WfControlledActionEntity> getAction(@PathVariable UUID actionId) {
         UserContext user = requireAuthenticated();
-        WfControlledActionEntity action = actionMapper.selectById(actionId);
-        if (action == null || !user.tenantId().equals(action.getTenantId())) {
-            // 受控动作不存在
-            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
-        }
-        DataScopeValidator.assertCanAccess(action.getOrgId(), action.getStarterId());
-        return R.ok(action);
+        return R.ok(coordinator.getAuthorizedAction(user, actionId));
     }
 
     /**
      * 人工对账裁决（确认外部已生效或已拒绝）。
+     *
+     * @param actionId 受控动作 ID
+     * @param req      对账裁决请求
+     * @return 裁决后的受控动作实体
      */
     @Operation(summary = "人工对账裁决受控动作")
     @RequirePermission("workflow:action:reconcile")
@@ -70,30 +69,23 @@ public class WorkflowControlledActionController {
             @Valid @RequestBody ReconcileActionRequest req
     ) {
         UserContext user = requireAuthenticated();
-        WfControlledActionEntity existing = actionMapper.selectById(actionId);
-        if (existing == null || !user.tenantId().equals(existing.getTenantId())) {
-            // 受控动作不存在
-            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
-        }
-        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
+        coordinator.getAuthorizedAction(user, actionId);
         String operator = user.username() != null && !user.username().isBlank() ? user.username() : user.userId();
         return R.ok(coordinator.reconcileAction(actionId, req, operator));
     }
 
     /**
      * 补做本地回写并恢复流程推进（仅用于外部写入已确认生效但本地回写重试耗尽的受控动作，绝不重发外部写入）。
+     *
+     * @param actionId 受控动作 ID
+     * @return 重试回写后的受控动作实体
      */
     @Operation(summary = "补做受控动作本地回写并恢复流程")
     @RequirePermission("workflow:action:reconcile")
     @PostMapping("/{actionId}/retry-writeback")
     public R<WfControlledActionEntity> retryWriteback(@PathVariable UUID actionId) {
         UserContext user = requireAuthenticated();
-        WfControlledActionEntity existing = actionMapper.selectById(actionId);
-        if (existing == null || !user.tenantId().equals(existing.getTenantId())) {
-            // 受控动作不存在
-            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_NOT_FOUND);
-        }
-        DataScopeValidator.assertCanAccess(existing.getOrgId(), existing.getStarterId());
+        coordinator.getAuthorizedAction(user, actionId);
         String operator = user.username() != null && !user.username().isBlank() ? user.username() : user.userId();
         return R.ok(coordinator.retryFailedWriteback(actionId, operator));
     }

@@ -1,6 +1,6 @@
 package com.cudx.cloud.workflow.dto;
 
-import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
+import com.cudx.cloud.workflow.support.ExactNumberMapDeserializer;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.Map;

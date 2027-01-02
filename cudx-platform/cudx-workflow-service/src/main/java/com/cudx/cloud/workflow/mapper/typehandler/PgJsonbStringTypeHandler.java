@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.config;
+package com.cudx.cloud.workflow.mapper.typehandler;
 
 import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;

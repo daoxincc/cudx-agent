@@ -17,7 +17,7 @@ import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.workflow.engine.NodeExecutionContext;
 import com.cudx.cloud.workflow.engine.NodeExecutionResult;
 import com.cudx.cloud.workflow.engine.TemplateExpressionResolver;
-import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
+import com.cudx.cloud.workflow.listener.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.engine.spi.RemoteAgentRuntimeAiInvoker;

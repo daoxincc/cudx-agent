@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.engine;
+package com.cudx.cloud.workflow.listener;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cudx.cloud.api.integration.client.IntegrationClient;
@@ -10,6 +10,7 @@ import com.cudx.cloud.api.workflow.listener.WorkflowListenerHandlerMeta;
 import com.cudx.cloud.api.workflow.listener.WorkflowListenerMetadataPostProcessor;
 import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
+import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfListenerLogEntity;

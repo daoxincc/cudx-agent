@@ -20,7 +20,7 @@ import com.cudx.cloud.workflow.dto.HandleTaskRequest;
 import com.cudx.cloud.workflow.dto.ReturnTaskRequest;
 import com.cudx.cloud.workflow.dto.TransferTaskRequest;
 import com.cudx.cloud.workflow.engine.WorkflowEngine;
-import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
+import com.cudx.cloud.workflow.listener.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.engine.WorkflowParticipantResolver;
 import com.cudx.cloud.workflow.engine.model.WorkflowGraph;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
@@ -34,6 +34,7 @@ import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
 import com.cudx.cloud.workflow.mapper.WfNodeExecutionMapper;
 import com.cudx.cloud.workflow.mapper.WfTaskMapper;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -647,7 +648,7 @@ class WorkflowTaskActionSupportTest {
         verify(nodeExecutionMapper, atLeastOnce()).update(wrapperCaptor.capture());
         String sqlSet = wrapperCaptor.getValue().getSqlSet();
         org.junit.jupiter.api.Assertions.assertTrue(
-                sqlSet != null && sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"),
+                sqlSet != null && sqlSet.contains("typeHandler=" + PgJsonbStringTypeHandler.class.getName()),
                 "output_data 更新必须指定 PgJsonbStringTypeHandler，实际 sqlSet=" + sqlSet);
     }
 
@@ -723,7 +724,7 @@ class WorkflowTaskActionSupportTest {
         verify(instanceMapper).update(instCaptor.capture());
         String sqlSet = instCaptor.getValue().getSqlSet();
         org.junit.jupiter.api.Assertions.assertTrue(
-                sqlSet != null && sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"),
+                sqlSet != null && sqlSet.contains("typeHandler=" + PgJsonbStringTypeHandler.class.getName()),
                 "current_node_ids 更新必须指定 PgJsonbStringTypeHandler，实际 sqlSet=" + sqlSet);
     }
 

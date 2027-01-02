@@ -8,6 +8,7 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfOutboxEventEntity;
 import com.cudx.cloud.workflow.mapper.WfBizDocumentStatusMapper;
 import com.cudx.cloud.workflow.mapper.WfInstanceMapper;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -104,7 +105,7 @@ public class WorkflowBusinessWritebackHandler implements ControlledActionWriteba
                 LambdaUpdateWrapper<WfInstanceEntity> update = new LambdaUpdateWrapper<WfInstanceEntity>()
                         .eq(WfInstanceEntity::getId, instance.getId())
                         .set(WfInstanceEntity::getVariables, writeJsonSafe(vars),
-                                "typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler")
+                                "typeHandler=" + PgJsonbStringTypeHandler.class.getName())
                         .set(WfInstanceEntity::getUpdatedAt, now);
                 if (instance.getBizKey() == null || instance.getBizKey().isBlank()) {
                     update.set(WfInstanceEntity::getBizKey, bizObjectId);

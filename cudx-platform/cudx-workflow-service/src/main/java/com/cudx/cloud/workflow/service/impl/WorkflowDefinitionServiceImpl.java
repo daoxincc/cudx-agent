@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.audit.annotation.DataChangeAudit;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeContractDTO;
+import com.cudx.cloud.api.workflow.ai.WorkflowAiNodeRequestBuilder;
 import com.cudx.cloud.api.workflow.enums.WorkflowDefinitionStatus;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeType;
 import com.cudx.cloud.common.api.PageResult;
@@ -16,7 +18,7 @@ import com.cudx.cloud.common.security.DataScopeValidator;
 import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
-import com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import com.cudx.cloud.workflow.dto.PublishDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveDefinitionRequest;
 import com.cudx.cloud.workflow.dto.SaveGraphRequest;
@@ -30,6 +32,7 @@ import com.cudx.cloud.workflow.form.WorkflowFormService;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
 import com.cudx.cloud.workflow.service.WorkflowDefinitionService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,6 +55,7 @@ import java.util.UUID;
 /**
  * 流程定义与版本发布服务实现。
  */
+@Slf4j
 @Service
 public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService {
 
@@ -482,6 +486,40 @@ public class WorkflowDefinitionServiceImpl implements WorkflowDefinitionService 
         workflowFormService.validateAutoApproveRequiredFields(graph, formSchema);
         workflowFormService.validateFormSchemaForPublish(formSchema);
         workflowFormService.validateConditionFieldReferencesForPublish(graph, formSchema);
+    }
+
+    @Override
+    public List<WorkflowAiNodeContractDTO> listAiNodeContracts(UUID definitionId, Integer version, String tenantId) {
+        String safeTenant = (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : TenantConstants.DEFAULT_TENANT;
+        WfDefinitionVersionEntity ver = versionMapper.selectOne(
+                new LambdaQueryWrapper<WfDefinitionVersionEntity>()
+                        .eq(WfDefinitionVersionEntity::getTenantId, safeTenant)
+                        .eq(WfDefinitionVersionEntity::getDefinitionId, definitionId)
+                        .eq(WfDefinitionVersionEntity::getVersion, version));
+        if (ver == null || ver.getGraphJson() == null || ver.getGraphJson().isBlank()) {
+            // 指定工作流发布版本不存在: definitionId={0}, version={1}
+            throw BusinessException.of(WorkflowErrorCode.VERSION_NOT_FOUND, definitionId, version);
+        }
+        WorkflowGraph graph;
+        try {
+            graph = workflowEngine.parseGraph(ver.getGraphJson());
+        } catch (Exception ex) {
+            log.warn("解析工作流版本流程图 JSON 失败: definitionId={}, version={}, error={}",
+                    definitionId, version, ex.getMessage());
+            // 工作流版本流程图解析失败
+            throw BusinessException.of(WorkflowErrorCode.VERSION_GRAPH_PARSE_FAILED);
+        }
+        List<WorkflowAiNodeContractDTO> contracts = new ArrayList<>();
+        if (graph != null && graph.nodes() != null) {
+            for (WorkflowGraph.WorkflowNode node : graph.nodes()) {
+                if (node == null || !WorkflowNodeType.AI_AGENT.name().equalsIgnoreCase(node.type())) {
+                    continue;
+                }
+                contracts.add(WorkflowAiNodeRequestBuilder.fromNodeConfig(
+                        node.id(), node.label(), node.safeConfig()));
+            }
+        }
+        return contracts;
     }
 
     /**

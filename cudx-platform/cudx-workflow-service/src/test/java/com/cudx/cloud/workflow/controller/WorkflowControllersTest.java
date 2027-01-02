@@ -19,7 +19,7 @@ import com.cudx.cloud.workflow.dto.WorkflowInstanceDetailVO;
 import com.cudx.cloud.workflow.dto.WorkflowInstanceSummaryVO;
 import com.cudx.cloud.workflow.dto.WorkflowStartMetaVO;
 import com.cudx.cloud.workflow.dto.WorkflowTaskActionResultVO;
-import com.cudx.cloud.workflow.engine.WorkflowListenerDispatcher;
+import com.cudx.cloud.workflow.listener.WorkflowListenerDispatcher;
 import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
 import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfListenerLogEntity;

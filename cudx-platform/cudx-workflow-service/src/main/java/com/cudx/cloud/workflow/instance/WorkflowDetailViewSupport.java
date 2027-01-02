@@ -1,4 +1,4 @@
-package com.cudx.cloud.workflow.service.impl;
+package com.cudx.cloud.workflow.instance;
 
 import com.cudx.cloud.api.workflow.enums.FieldPermission;
 import com.cudx.cloud.api.workflow.enums.WorkflowNodeExecutionStatus;
@@ -12,7 +12,7 @@ import com.cudx.cloud.workflow.entity.WfInstanceEntity;
 import com.cudx.cloud.workflow.entity.WfNodeExecutionEntity;
 import com.cudx.cloud.workflow.entity.WfTaskEntity;
 import com.cudx.cloud.workflow.enums.ParallelGatewayMode;
-import com.cudx.cloud.workflow.form.ExactNumberMapDeserializer;
+import com.cudx.cloud.workflow.support.ExactNumberMapDeserializer;
 import com.cudx.cloud.workflow.form.WorkflowFormService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

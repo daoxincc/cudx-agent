@@ -22,6 +22,7 @@ import com.cudx.cloud.workflow.entity.WfDefinitionEntity;
 import com.cudx.cloud.workflow.entity.WfDefinitionVersionEntity;
 import com.cudx.cloud.workflow.mapper.WfDefinitionMapper;
 import com.cudx.cloud.workflow.mapper.WfDefinitionVersionMapper;
+import com.cudx.cloud.workflow.mapper.typehandler.PgJsonbStringTypeHandler;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -217,7 +218,7 @@ class WorkflowDefinitionServiceImplTest {
         verify(definitionMapper, org.mockito.Mockito.never()).updateById(any(WfDefinitionEntity.class));
         String sqlSet = captor.getValue().getSqlSet();
         org.junit.jupiter.api.Assertions.assertTrue(sqlSet.contains("draft_graph"));
-        org.junit.jupiter.api.Assertions.assertTrue(sqlSet.contains("typeHandler=com.cudx.cloud.workflow.config.PgJsonbStringTypeHandler"));
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSet.contains("typeHandler=" + PgJsonbStringTypeHandler.class.getName()));
         org.junit.jupiter.api.Assertions.assertFalse(sqlSet.contains("status"));
         org.junit.jupiter.api.Assertions.assertFalse(sqlSet.contains("current_version"));
     }
