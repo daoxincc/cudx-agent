@@ -19,7 +19,10 @@ describe('streamChat SSE 续传与 resync_required 闭环（RUN-01）', () => {
     vi.useRealTimers()
   })
 
-  it('未收到终态事件即遭遇正常 EOF 时，应携带 Last-Event-ID 自动触发续传直到收到 done', async () => {
+  it.each([
+    ['完整事件后', ''],
+    ['仅收到下一条事件编号后', 'id: 3\nevent: token\ndata: {"content":"补']
+  ])('%s断流时应从最后一条已交付事件续传', async (_, tail) => {
     vi.useFakeTimers()
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
@@ -27,7 +30,8 @@ describe('streamChat SSE 续传与 resync_required 闭环（RUN-01）', () => {
         new Response(
           createSseStream([
             'id: 1\nevent: ack\ndata: {"runId":"run-eof-1"}\n\n',
-            'id: 2\nevent: token\ndata: {"content":"半截"}\n\n'
+            'id: 2\nevent: token\ndata: {"content":"半截"}\n\n',
+            tail
           ]),
           { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
         )
@@ -52,6 +56,8 @@ describe('streamChat SSE 续传与 resync_required 闭环（RUN-01）', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(String(fetchMock.mock.calls[1][0])).toContain('/api/v1/chat/run-eof-1/stream?lastEventId=2')
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('Last-Event-ID')).toBe('2')
+    expect(received[2].data.content).toBe('补齐')
     expect(received.map((r) => r.event)).toEqual(['ack', 'token', 'token', 'done'])
   })
 

@@ -61,6 +61,7 @@ async function consumeSseResponse(
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
   let currentEvent = 'message'
+  let pendingId = state.lastEventId
 
   while (true) {
     const { value, done } = await reader.read()
@@ -73,12 +74,13 @@ async function consumeSseResponse(
       const line = rawLine.trimEnd()
       if (line === '') {
         currentEvent = 'message'
+        pendingId = state.lastEventId
       } else if (line.startsWith(':')) {
         // 服务端心跳注释帧，忽略即可
       } else if (line.startsWith('id:')) {
         const parsedId = Number(line.slice(3).trim())
-        if (Number.isFinite(parsedId) && parsedId > state.lastEventId) {
-          state.lastEventId = parsedId
+        if (Number.isSafeInteger(parsedId) && parsedId > state.lastEventId) {
+          pendingId = parsedId
         }
       } else if (line.startsWith('event:')) {
         currentEvent = line.slice(6).trim()
@@ -103,6 +105,8 @@ async function consumeSseResponse(
           state.reachedTerminal = true
         }
         onEvent(currentEvent, parsed)
+        // 断线可能发生在编号与数据之间，只确认已经交付的事件。
+        state.lastEventId = pendingId
       }
     }
   }
