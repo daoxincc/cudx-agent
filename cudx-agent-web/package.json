@@ -10,8 +10,12 @@
   },
   "scripts": {
     "prepare": "node -e \"const { execSync } = require('node:child_process'); try { execSync('git rev-parse --is-inside-work-tree', { stdio: 'ignore' }); execSync('git config core.hooksPath .githooks', { stdio: 'ignore' }); } catch {}\"",
-    "dev": "vite",
+    "dev": "vite --mode sit",
+    "dev:local": "vite",
+    "dev:sit": "vite --mode sit",
     "build": "vite build",
+    "build:dev": "vite build --mode development",
+    "build:sit": "vite build --mode sit",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "lint": "eslint .",
