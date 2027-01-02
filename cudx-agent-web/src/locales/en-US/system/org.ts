@@ -26,7 +26,7 @@ export default {
   leaderPlaceholder: 'Select organization leader',
   phonePlaceholder: 'e.g. +1-555-0100',
   email: 'Email',
-  emailPlaceholder: 'e.g. dept@company.com',
+  emailPlaceholder: "e.g. dept{'@'}company.com",
   sortOrderLabel: 'Sort Order',
   remarkPlaceholder: 'Organization responsibilities or notes (optional)',
   orgCodeRequired: 'Please enter organization code',

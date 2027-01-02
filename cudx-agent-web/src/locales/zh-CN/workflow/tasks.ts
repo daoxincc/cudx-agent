@@ -109,7 +109,7 @@ export default {
     reconcileSuccess: '外部已生效（登记为成功）',
     reconcileFailed: '外部未生效（登记为失败，允许重调）',
     reconcileVariables: '回写变量（可选 JSON）',
-    reconcileVariablesPlaceholder: '例如：{"receiptNo": "EXT-001"}',
+    reconcileVariablesPlaceholder: "例如：{'{\"receiptNo\": \"EXT-001\"}'}",
     reconcileVariablesInvalidJson: '回写变量必须为合法的 JSON 对象',
     reconcileRemark: '核实备注',
     reconcileRemarkPlaceholder: '请填写人工核实依据或外部单号说明',

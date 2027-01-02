@@ -25,7 +25,7 @@ export default {
   passwordCreatePlaceholder: '至少 6 位',
   passwordEditPlaceholder: '留空表示不修改密码',
   nicknamePlaceholder: '如 张三',
-  emailPlaceholder: '可选，如 alice@company.com',
+  emailPlaceholder: "可选，如 alice{'@'}company.com",
   orgAssignments: '组织任职',
   selectOrg: '选择组织',
   selectRole: '选择角色',

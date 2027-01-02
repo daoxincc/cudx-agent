@@ -57,7 +57,7 @@ export default {
   trendTitleDay: '调用量与错误趋势（按天聚合）',
   legendSuccess: '成功',
   legendError: '错误',
-  trendTooltip: '{bucket} | 总运行 {total}（成功 {ok} / 错误 {err}）| 平均 TTFT {ttft} | Token {tokens} | 费用 {cost}',
+  trendTooltip: "{bucket} {'|'} 总运行 {total}（成功 {ok} / 错误 {err}）{'|'} 平均 TTFT {ttft} {'|'} Token {tokens} {'|'} 费用 {cost}",
   runErrorPrefix: '运行异常：{msg}',
   idempotentTag: '幂等',
   descOffsetDuration: '相对起点 / 耗时',

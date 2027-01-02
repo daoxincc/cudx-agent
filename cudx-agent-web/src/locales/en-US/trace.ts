@@ -57,7 +57,7 @@ export default {
   trendTitleDay: 'Traffic & Error Trend (Daily)',
   legendSuccess: 'Success',
   legendError: 'Error',
-  trendTooltip: '{bucket} | Total {total} (OK {ok} / Err {err}) | Avg TTFT {ttft} | Tokens {tokens} | Cost {cost}',
+  trendTooltip: "{bucket} {'|'} Total {total} (OK {ok} / Err {err}) {'|'} Avg TTFT {ttft} {'|'} Tokens {tokens} {'|'} Cost {cost}",
   runErrorPrefix: 'Run Error: {msg}',
   idempotentTag: 'Idempotent',
   descOffsetDuration: 'Offset / Duration',

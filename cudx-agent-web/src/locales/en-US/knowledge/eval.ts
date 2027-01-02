@@ -72,7 +72,8 @@ export default {
   replaceExistingLabel: 'Replace existing queries',
   parsedSummary: 'Parsed {total} item(s) ({ood} OOD)',
   importFormatAlert: 'Supports JSON arrays, JSONL, or objects with a "queries" field. Each item requires query/queryText, with optional goldDocNames / goldDocIds / ood.',
-  importPlaceholder: 'Example JSONL:\n{"query": "What is the hotel reimbursement limit for business travel?", "goldDocNames": ["travel-policy.md"], "ood": false}\n{"query": "What is the temperature on Mars today?", "ood": true}',
+  importPlaceholder:
+    "Example JSONL:\n{'{\"query\": \"What is the hotel reimbursement limit for business travel?\", \"goldDocNames\": [\"travel-policy.md\"], \"ood\": false}'}\n{'{\"query\": \"What is the temperature on Mars today?\", \"ood\": true}'}",
   confirmImportBtn: 'Import',
 
   // EvalDatasetDrawer.vue

@@ -109,7 +109,7 @@ export default {
     reconcileSuccess: 'Effective Externally (Mark SUCCESS)',
     reconcileFailed: 'Not Effective (Mark FAILED to Allow Retry)',
     reconcileVariables: 'Write-back Variables (Optional JSON)',
-    reconcileVariablesPlaceholder: 'e.g. {"receiptNo": "EXT-001"}',
+    reconcileVariablesPlaceholder: "e.g. {'{\"receiptNo\": \"EXT-001\"}'}",
     reconcileVariablesInvalidJson: 'Write-back variables must be a valid JSON object',
     reconcileRemark: 'Remark',
     reconcileRemarkPlaceholder: 'Enter verification notes or external reference',

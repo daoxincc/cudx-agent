@@ -38,7 +38,7 @@ export default {
     timeoutAutoReject: 'Auto-reject on timeout'
   },
   ai: {
-    fieldExprExample: '{{start.field}}',
+    fieldExprExample: "{'{{start.field}}'}",
     queryTemplateLabel: 'Query Template (supports {expr})',
     topKLabel: 'Top-K Results',
     enableRerankLabel: 'Enable Rerank',

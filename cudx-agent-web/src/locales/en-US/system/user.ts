@@ -25,7 +25,7 @@ export default {
   passwordCreatePlaceholder: 'At least 6 characters',
   passwordEditPlaceholder: 'Leave blank to keep current password',
   nicknamePlaceholder: 'e.g. Alice',
-  emailPlaceholder: 'Optional, e.g. alice@company.com',
+  emailPlaceholder: "Optional, e.g. alice{'@'}company.com",
   orgAssignments: 'Assignments',
   selectOrg: 'Select organization',
   selectRole: 'Select role',

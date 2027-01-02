@@ -26,7 +26,7 @@ export default {
   leaderPlaceholder: '请选择机构负责人',
   phonePlaceholder: '如 010-88880001',
   email: '联系邮箱',
-  emailPlaceholder: '如 dept@cudx.local',
+  emailPlaceholder: "如 dept{'@'}cudx.local",
   sortOrderLabel: '排序号',
   remarkPlaceholder: '机构职责或补充说明（可选）',
   orgCodeRequired: '请填写机构编码',

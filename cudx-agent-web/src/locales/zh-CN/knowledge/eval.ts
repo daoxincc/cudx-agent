@@ -72,7 +72,8 @@ export default {
   replaceExistingLabel: '覆盖清空原有条目',
   parsedSummary: '已解析 {total} 条（域外拒答题 {ood} 条）',
   importFormatAlert: '支持 JSON 数组、JSONL 或含 queries 字段的对象；每条需包含 query/queryText，可选 goldDocNames / goldDocIds / ood。',
-  importPlaceholder: '示例 JSONL：\n{"query": "差旅住宿报销标准是多少？", "goldDocNames": ["差旅管理办法.md"], "ood": false}\n{"query": "今天火星气温是多少？", "ood": true}',
+  importPlaceholder:
+    "示例 JSONL：\n{'{\"query\": \"差旅住宿报销标准是多少？\", \"goldDocNames\": [\"差旅管理办法.md\"], \"ood\": false}'}\n{'{\"query\": \"今天火星气温是多少？\", \"ood\": true}'}",
   confirmImportBtn: '确认导入',
 
   // EvalDatasetDrawer.vue

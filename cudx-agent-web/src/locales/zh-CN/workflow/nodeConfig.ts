@@ -38,7 +38,7 @@ export default {
     timeoutAutoReject: '超时自动驳回'
   },
   ai: {
-    fieldExprExample: '{{start.字段}}',
+    fieldExprExample: "{'{{start.字段}}'}",
     queryTemplateLabel: '检索查询模板（支持 {expr}）',
     topKLabel: '召回条数（Top-K）',
     enableRerankLabel: '启用精排（Rerank）',

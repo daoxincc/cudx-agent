@@ -53,6 +53,23 @@ describe('i18n locales & registry', () => {
       }
     }
     expect(failures, failures.join('\n')).toEqual([])
+
+    // 抽样校验含特殊字符（@、JSON 花括号、双花括号、管道符）的文案能完整按字面渲染，不被截断或转义破坏
+    testI18n.global.locale.value = 'zh-CN'
+    expect(testI18n.global.t('system.user.emailPlaceholder')).toBe('可选，如 alice@company.com')
+    expect(testI18n.global.t('components.workflow.extraParamsPlaceholder')).toBe('选填，如 {"action": "APPROVE"}')
+    expect(testI18n.global.t('workflow.nodeConfig.ai.fieldExprExample')).toBe('{{start.字段}}')
+    expect(
+      testI18n.global.t('trace.trendTooltip', {
+        bucket: '10:00',
+        total: 12,
+        ok: 11,
+        err: 1,
+        ttft: '120ms',
+        tokens: 500,
+        cost: '$0.01'
+      })
+    ).toBe('10:00 | 总运行 12（成功 11 / 错误 1）| 平均 TTFT 120ms | Token 500 | 费用 $0.01')
   })
 
   it('normalizes browser/storage locale codes cleanly', () => {
