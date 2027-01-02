@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cudx.cloud.api.admin.client.AgentAppInternalClient;
 import com.cudx.cloud.api.admin.enums.AssetType;
 import com.cudx.cloud.api.file.client.FileBizRelationClient;
+import com.cudx.cloud.api.file.dto.FileBizUnbindRequest;
 import com.cudx.cloud.api.file.client.FileObjectInternalClient;
 import com.cudx.cloud.api.file.dto.FileObjectVO;
 import com.cudx.cloud.api.retrieval.dto.CitationItem;
@@ -48,6 +49,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.ObjectMapper;
 
@@ -256,6 +259,61 @@ class KnowledgeBaseServiceImplTest {
         verify(chunkMapper).deleteByKbId(TENANT, id);
         verify(docMapper).delete(any(LambdaQueryWrapper.class));
         verify(kbMapper).delete(any(LambdaQueryWrapper.class));
+    }
+
+    /** 删除整库只在事务提交后解绑存在源文件的文档。 */
+    @Test
+    void deleteKnowledgeBaseUnbindsSourceFilesAfterCommit() {
+        UserContextHolder.set(adminCtx());
+        UUID kbId = UUID.randomUUID();
+        KnowledgeBaseEntity kb = new KnowledgeBaseEntity();
+        kb.setId(kbId);
+        kb.setTenantId(TENANT);
+        kb.setUserId("admin-1");
+        kb.setOrgId(ORG_A);
+        when(kbMapper.selectById(kbId)).thenReturn(kb);
+        DocumentFileEntity linked = new DocumentFileEntity();
+        linked.setId(UUID.randomUUID());
+        linked.setFileObjectId(UUID.randomUUID());
+        DocumentFileEntity plain = new DocumentFileEntity();
+        plain.setId(UUID.randomUUID());
+        when(docMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(linked, plain));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.deleteKnowledgeBase(kbId);
+            verify(fileBizRelationClient, never()).unbindFiles(any());
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            ArgumentCaptor<FileBizUnbindRequest> request = ArgumentCaptor.forClass(FileBizUnbindRequest.class);
+            verify(fileBizRelationClient).unbindFiles(request.capture());
+            assertEquals(new FileBizUnbindRequest(TENANT, "KB_DOCUMENT", linked.getId().toString(),
+                    "SOURCE_FILE", null), request.getValue());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    /** 文档删除回滚时必须保留原文件关联。 */
+    @Test
+    void deleteDocumentRollbackKeepsFileBinding() {
+        UserContextHolder.set(adminCtx());
+        DocumentFileEntity doc = new DocumentFileEntity();
+        doc.setId(UUID.randomUUID());
+        doc.setTenantId(TENANT);
+        doc.setUserId("admin-1");
+        doc.setOrgId(ORG_A);
+        doc.setFileObjectId(UUID.randomUUID());
+        when(docMapper.selectById(doc.getId())).thenReturn(doc);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.deleteDocument(doc.getId());
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+            verify(fileBizRelationClient, never()).unbindFiles(any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test

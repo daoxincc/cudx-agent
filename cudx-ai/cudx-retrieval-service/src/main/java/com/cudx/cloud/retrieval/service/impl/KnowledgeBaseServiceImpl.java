@@ -42,6 +42,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.ObjectMapper;
@@ -261,7 +263,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         docMapper.lockKbExclusive(kbId);
         accessSupport.requireManageableKb(kbId, ctx);
         List<DocumentFileEntity> docs = docMapper.selectList(new LambdaQueryWrapper<DocumentFileEntity>()
-                .select(DocumentFileEntity::getId)
+                .select(DocumentFileEntity::getId, DocumentFileEntity::getFileObjectId)
                 .eq(DocumentFileEntity::getKbId, kbId)
                 .eq(DocumentFileEntity::getTenantId, ctx.tenantId())
                 .orderByAsc(DocumentFileEntity::getId));
@@ -275,6 +277,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         kbMapper.delete(new LambdaQueryWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .eq(KnowledgeBaseEntity::getTenantId, ctx.tenantId()));
+        unbindAfterCommit(ctx.tenantId(), docs);
     }
 
     /**
@@ -373,14 +376,51 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         docMapper.delete(new LambdaQueryWrapper<DocumentFileEntity>()
                 .eq(DocumentFileEntity::getId, docId)
                 .eq(DocumentFileEntity::getTenantId, ctx.tenantId()));
-        if (existing.getFileObjectId() != null) {
-            try {
-                fileBizRelationClient.unbindFiles(new FileBizUnbindRequest(
-                        ctx.tenantId(), "KB_DOCUMENT", docId.toString(), "SOURCE_FILE", null));
-            } catch (Exception ex) {
-                log.warn("解绑知识库文档文件对象关联失败（不影响文档删除）: docId={}, fileObjectId={}, reason={}",
-                        docId, existing.getFileObjectId(), ex.getMessage());
+        unbindAfterCommit(ctx.tenantId(), List.of(existing));
+    }
+
+    /**
+     * 删除提交后再解除源文件关联，避免本地回滚导致文档丢失文件引用。
+     *
+     * @param tenantId 当前租户
+     * @param documents 已删除的文档
+     */
+    private void unbindAfterCommit(String tenantId, List<DocumentFileEntity> documents) {
+        List<UUID> linkedIds = documents.stream()
+                .filter(doc -> doc.getFileObjectId() != null)
+                .map(DocumentFileEntity::getId)
+                .toList();
+        if (linkedIds.isEmpty()) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            linkedIds.forEach(id -> unbindSourceFile(tenantId, id));
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            /** 逐项解除关联，单项失败不影响后续文档。 */
+            @Override
+            public void afterCommit() {
+                linkedIds.forEach(id -> unbindSourceFile(tenantId, id));
             }
+        });
+    }
+
+    /**
+     * 解除指定文档的源文件关联。
+     *
+     * @param tenantId 当前租户
+     * @param docId 文档标识
+     */
+    private void unbindSourceFile(String tenantId, UUID docId) {
+        try {
+            R<Map<String, Object>> response = fileBizRelationClient.unbindFiles(new FileBizUnbindRequest(
+                    tenantId, "KB_DOCUMENT", docId.toString(), "SOURCE_FILE", null));
+            if (response == null || response.code() != 0) {
+                log.warn("解除知识库源文件关联未成功，租户为 {}，文档为 {}", tenantId, docId);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("解除知识库源文件关联失败，租户为 {}，文档为 {}", tenantId, docId, ex);
         }
     }
 
