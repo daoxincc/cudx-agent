@@ -1,63 +1,51 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  CopyDocument,
-  Document,
-  Download,
-  FullScreen,
-  InfoFilled,
-  Link,
-  RefreshRight
-} from '@element-plus/icons-vue'
-import { XMarkdown } from 'vue-element-plus-x'
+import { CopyDocument, Download, FullScreen, InfoFilled, Link } from '@element-plus/icons-vue'
 import { fileApi, type FileObjectItem } from '@/api/file'
 import { useClipboard } from '@/composables/useClipboard'
-import { isAbortError, showApiError } from '@/utils/http'
+import { showApiError } from '@/utils/http'
 import {
-  buildTabularSheet,
   extractFileExtension,
   formatFileBytes,
-  formatJsonPretty,
   fromFileObjectItem,
-  MAX_TABLE_PREVIEW_ROWS,
-  MAX_TEXT_PREVIEW_CHARS,
-  parseCsvMatrix,
-  PREVIEW_SIZE_LIMITS,
-  resolveFilePreviewKind,
-  type FilePreviewKind,
-  type FilePreviewTarget,
-  type TabularPreviewSheet
+  type FilePreviewTarget
 } from '@/utils/filePreview'
 import { i18n } from '@/locales'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import FilePreviewStage from './file-preview/FilePreviewStage.vue'
+import { useFilePreviewLoader } from './file-preview/useFilePreviewLoader'
 
 defineOptions({ name: 'CudxFilePreview' })
 
 const t = i18n.global.t
 
-const visible = ref(false)
-const fullscreen = ref(false)
-const showMeta = ref(false)
-const loading = shallowRef(false)
+const visible = shallowRef(false)
+const fullscreen = shallowRef(false)
+const showMeta = shallowRef(false)
 const downloading = shallowRef(false)
-const errorMessage = shallowRef('')
-const oversizedReason = shallowRef('')
-
 const target = ref<FilePreviewTarget | null>(null)
-const previewKind = ref<FilePreviewKind>('unsupported')
-const blobUrl = ref('')
-const textContent = ref('')
-const textTruncated = shallowRef(false)
-const jsonInvalid = shallowRef(false)
-const markdownMode = ref<'render' | 'source'>('render')
-const csvMode = ref<'table' | 'source'>('table')
-const sheets = ref<TabularPreviewSheet[]>([])
-const activeSheet = ref('')
-const docxContainerRef = ref<HTMLElement | null>(null)
+const stageRef = ref<InstanceType<typeof FilePreviewStage> | null>(null)
 
-let activeAbortController: AbortController | null = null
-let requestSeq = 0
+const {
+  loading,
+  errorMessage,
+  oversizedReason,
+  previewKind,
+  blobUrl,
+  textContent,
+  textTruncated,
+  jsonInvalid,
+  markdownMode,
+  csvMode,
+  sheets,
+  activeSheet,
+  loadPreview,
+  invalidateAndReset
+} = useFilePreviewLoader({
+  target,
+  getDocxContainer: () => stageRef.value?.getDocxContainer() ?? null
+})
 
 const drawerSize = computed(() => (fullscreen.value ? '100%' : '900px'))
 
@@ -69,7 +57,9 @@ const extBadge = computed(() => {
 const hasMetaInfo = computed(() => {
   const current = target.value
   if (!current) return false
-  return Boolean(current.sizeBytes || current.contentType || current.objectKey || current.sha256 || current.publicUrl)
+  return Boolean(
+    current.sizeBytes || current.contentType || current.objectKey || current.sha256 || current.publicUrl
+  )
 })
 
 const canCopyText = computed(
@@ -83,158 +73,6 @@ const canCopyText = computed(
     textContent.value.length > 0
 )
 
-function revokeBlobUrl() {
-  if (blobUrl.value) {
-    URL.revokeObjectURL(blobUrl.value)
-    blobUrl.value = ''
-  }
-}
-
-function abortActiveRequest() {
-  if (activeAbortController) {
-    activeAbortController.abort()
-    activeAbortController = null
-  }
-}
-
-function resetPreviewContent() {
-  abortActiveRequest()
-  revokeBlobUrl()
-  errorMessage.value = ''
-  oversizedReason.value = ''
-  textContent.value = ''
-  textTruncated.value = false
-  jsonInvalid.value = false
-  sheets.value = []
-  activeSheet.value = ''
-  markdownMode.value = 'render'
-  csvMode.value = 'table'
-  if (docxContainerRef.value) {
-    docxContainerRef.value.innerHTML = ''
-  }
-}
-
-async function loadPreview() {
-  const current = target.value
-  if (!current) return
-
-  resetPreviewContent()
-  const seq = ++requestSeq
-  const kind = resolveFilePreviewKind(current.fileName, current.contentType, current.extension)
-  previewKind.value = kind
-
-  if (kind === 'unsupported') {
-    return
-  }
-
-  const limit = PREVIEW_SIZE_LIMITS[kind]
-  if (current.sizeBytes && current.sizeBytes > limit) {
-    // 当前文件体积为 {size}，超过在线预览上限（{limit}），请直接下载到本地查看。
-    oversizedReason.value = t('components.filePreview.oversizedReason', {
-      size: formatFileBytes(current.sizeBytes),
-      limit: formatFileBytes(limit)
-    })
-    return
-  }
-
-  loading.value = true
-  const controller = new AbortController()
-  activeAbortController = controller
-
-  try {
-    const { blob, contentType } = await fileApi.fetchPreviewBlob(current.fileId, controller.signal)
-    if (seq !== requestSeq) return
-
-    const finalKind = resolveFilePreviewKind(current.fileName, contentType || current.contentType, current.extension)
-    previewKind.value = finalKind
-
-    if (finalKind === 'unsupported') {
-      return
-    }
-
-    if (finalKind === 'image' || finalKind === 'pdf' || finalKind === 'audio' || finalKind === 'video') {
-      const typedBlob =
-        finalKind === 'pdf' && blob.type !== 'application/pdf'
-          ? new Blob([blob], { type: 'application/pdf' })
-          : blob
-      blobUrl.value = URL.createObjectURL(typedBlob)
-      return
-    }
-
-    if (finalKind === 'docx') {
-      const { renderAsync } = await import('docx-preview')
-      if (seq !== requestSeq) return
-      // 先关闭 loading 确保 DOM 容器已挂载
-      loading.value = false
-      await nextTick()
-      if (seq !== requestSeq || !docxContainerRef.value) return
-      docxContainerRef.value.innerHTML = ''
-      await renderAsync(blob, docxContainerRef.value, undefined, {
-        inWrapper: true,
-        ignoreWidth: false,
-        ignoreHeight: false,
-        breakPages: true,
-        useBase64URL: true
-      })
-      return
-    }
-
-    if (finalKind === 'xlsx') {
-      const { default: readXlsxFile } = await import('read-excel-file/browser')
-      if (seq !== requestSeq) return
-      const parsedSheets = await readXlsxFile(blob)
-      if (seq !== requestSeq) return
-      const built = parsedSheets.map((item, index) =>
-        buildTabularSheet(item.sheet || `Sheet ${index + 1}`, item.data, MAX_TABLE_PREVIEW_ROWS)
-      )
-      sheets.value = built
-      activeSheet.value = built[0]?.name || ''
-      return
-    }
-
-    const rawText = await blob.text()
-    if (seq !== requestSeq) return
-
-    if (finalKind === 'csv') {
-      const clipped = rawText.length > MAX_TEXT_PREVIEW_CHARS
-      textTruncated.value = clipped
-      textContent.value = clipped ? rawText.slice(0, MAX_TEXT_PREVIEW_CHARS) : rawText
-      const matrix = parseCsvMatrix(rawText)
-      // CSV 数据
-      const csvSheet = buildTabularSheet(t('components.filePreview.csvSheetName'), matrix, MAX_TABLE_PREVIEW_ROWS)
-      sheets.value = [csvSheet]
-      activeSheet.value = csvSheet.name
-      return
-    }
-
-    if (finalKind === 'json') {
-      const clipped = rawText.length > MAX_TEXT_PREVIEW_CHARS
-      textTruncated.value = clipped
-      if (clipped) {
-        textContent.value = rawText.slice(0, MAX_TEXT_PREVIEW_CHARS)
-      } else {
-        const res = formatJsonPretty(rawText)
-        textContent.value = res.formatted
-        jsonInvalid.value = !res.valid
-      }
-      return
-    }
-
-    // markdown / text
-    const clipped = rawText.length > MAX_TEXT_PREVIEW_CHARS
-    textTruncated.value = clipped
-    textContent.value = clipped ? rawText.slice(0, MAX_TEXT_PREVIEW_CHARS) : rawText
-  } catch (err: unknown) {
-    if (seq !== requestSeq || isAbortError(err)) return
-    // 加载文件预览失败，请稍后重试
-    errorMessage.value = err instanceof Error && err.message ? err.message : t('components.filePreview.loadFailed')
-  } finally {
-    if (seq === requestSeq) {
-      loading.value = false
-    }
-  }
-}
-
 /**
  * 打开文件预览抽屉（支持传入 {@link FileObjectItem} 或轻量的 {@link FilePreviewTarget}）。
  */
@@ -247,8 +85,7 @@ async function open(input: FileObjectItem | FilePreviewTarget) {
 }
 
 function handleClosed() {
-  requestSeq++
-  resetPreviewContent()
+  invalidateAndReset()
   target.value = null
   fullscreen.value = false
 }
@@ -320,12 +157,6 @@ function openBlobInNewTab() {
   if (!blobUrl.value) return
   window.open(blobUrl.value, '_blank', 'noopener,noreferrer')
 }
-
-onBeforeUnmount(() => {
-  requestSeq++
-  abortActiveRequest()
-  revokeBlobUrl()
-})
 
 defineExpose({ open })
 </script>
@@ -436,180 +267,25 @@ defineExpose({ open })
         </el-descriptions-item>
       </el-descriptions>
 
-      <!-- 正在加载文件内容... -->
-      <div v-loading="loading" :element-loading-text="t('components.filePreview.loadingText')" class="preview-stage">
-        <div v-if="errorMessage" class="preview-fallback">
-          <!-- 文件预览加载失败 -->
-          <el-result icon="error" :title="t('components.filePreview.errorTitle')" :sub-title="errorMessage">
-            <template #extra>
-              <!-- 重试 -->
-              <el-button :icon="RefreshRight" @click="loadPreview">{{ t('components.filePreview.retry') }}</el-button>
-              <el-button type="primary" :icon="Download" :loading="downloading" @click="handleDownload">
-                <!-- 直接下载 -->
-                {{ t('components.filePreview.directDownload') }}
-              </el-button>
-            </template>
-          </el-result>
-        </div>
-
-        <div v-else-if="oversizedReason" class="preview-fallback">
-          <el-empty :description="oversizedReason" :image-size="72">
-            <el-button type="primary" :icon="Download" :loading="downloading" @click="handleDownload">
-              <!-- 下载到本地查看 -->
-              {{ t('components.filePreview.downloadLocal') }}
-            </el-button>
-          </el-empty>
-        </div>
-
-        <div v-else-if="previewKind === 'unsupported'" class="preview-fallback">
-          <!-- 当前文件格式暂不支持在线预览，您可以下载原文件后使用本地应用打开 -->
-          <el-empty
-            :description="t('components.filePreview.unsupportedDesc')"
-            :image-size="72"
-          >
-            <el-button type="primary" :icon="Download" :loading="downloading" @click="handleDownload">
-              <!-- 下载原文件 -->
-              {{ t('components.filePreview.downloadOriginal') }}
-            </el-button>
-          </el-empty>
-        </div>
-
-        <!-- 图片 -->
-        <div v-else-if="previewKind === 'image' && blobUrl" class="preview-image-stage">
-          <el-image
-            :src="blobUrl"
-            :preview-src-list="[blobUrl]"
-            preview-teleported
-            fit="contain"
-            class="preview-image"
-          />
-          <!-- 点击图片可全屏缩放与旋转查看 -->
-          <span class="image-tip">{{ t('components.filePreview.imageTip') }}</span>
-        </div>
-
-        <!-- PDF -->
-        <!-- PDF 在线预览 -->
-        <iframe
-          v-else-if="previewKind === 'pdf' && blobUrl"
-          :src="blobUrl"
-          :title="t('components.filePreview.pdfFrameTitle')"
-          class="preview-pdf-frame"
-        />
-
-        <!-- Word (.docx) -->
-        <div v-else-if="previewKind === 'docx'" class="preview-docx-stage">
-          <div ref="docxContainerRef" class="docx-host" />
-        </div>
-
-        <!-- Excel (.xlsx) & CSV 表格 -->
-        <div
-          v-else-if="(previewKind === 'xlsx' || (previewKind === 'csv' && csvMode === 'table')) && sheets.length > 0"
-          class="preview-sheet-stage"
-        >
-          <el-tabs v-if="sheets.length > 1" v-model="activeSheet" type="card" class="sheet-tabs">
-            <el-tab-pane v-for="sheet in sheets" :key="sheet.name" :label="sheet.name" :name="sheet.name" />
-          </el-tabs>
-
-          <template v-for="sheet in sheets" :key="sheet.name">
-            <div v-if="sheet.name === activeSheet" class="sheet-table-wrap">
-              <!-- 当前工作表共 {totalRows} 行，为保障流畅度仅展示前 {maxRows} 行，完整内容请下载查看 -->
-              <el-alert
-                v-if="sheet.truncated"
-                type="info"
-                show-icon
-                :closable="false"
-                :title="
-                  t('components.filePreview.sheetTruncated', {
-                    totalRows: sheet.totalRows,
-                    maxRows: MAX_TABLE_PREVIEW_ROWS
-                  })
-                "
-                class="stage-alert"
-              />
-              <!-- 该工作表为空 -->
-              <el-empty
-                v-if="sheet.columns.length === 0"
-                :description="t('components.filePreview.sheetEmpty')"
-                :image-size="60"
-              />
-              <el-table
-                v-else
-                :data="sheet.rows"
-                border
-                stripe
-                size="small"
-                height="100%"
-                style="width: 100%"
-              >
-                <el-table-column type="index" label="#" width="54" align="center" fixed="left" />
-                <el-table-column
-                  v-for="col in sheet.columns"
-                  :key="col.key"
-                  :prop="col.key"
-                  :label="col.label"
-                  min-width="140"
-                  show-overflow-tooltip
-                />
-              </el-table>
-            </div>
-          </template>
-        </div>
-
-        <!-- Markdown -->
-        <div v-else-if="previewKind === 'markdown'" class="preview-doc-stage">
-          <!-- 文档内容较长，在线预览已截断展示前 300,000 字符，完整内容请下载查看 -->
-          <el-alert
-            v-if="textTruncated"
-            type="info"
-            show-icon
-            :closable="false"
-            :title="t('components.filePreview.docTruncated')"
-            class="stage-alert"
-          />
-          <div v-if="markdownMode === 'render'" class="markdown-body">
-            <XMarkdown :markdown="textContent" />
-          </div>
-          <pre v-else class="preview-code-block">{{ textContent }}</pre>
-        </div>
-
-        <!-- JSON / CSV 原文 / 纯文本与代码 -->
-        <div
-          v-else-if="previewKind === 'json' || previewKind === 'text' || (previewKind === 'csv' && csvMode === 'source')"
-          class="preview-doc-stage"
-        >
-          <!-- JSON 格式解析未通过，已自动回退为原始文本展示 -->
-          <el-alert
-            v-if="jsonInvalid"
-            type="warning"
-            show-icon
-            :closable="false"
-            :title="t('components.filePreview.jsonInvalidFallback')"
-            class="stage-alert"
-          />
-          <!-- 文件内容较长，在线预览已截断展示前 300,000 字符，完整内容请下载查看 -->
-          <el-alert
-            v-if="textTruncated"
-            type="info"
-            show-icon
-            :closable="false"
-            :title="t('components.filePreview.textTruncated')"
-            class="stage-alert"
-          />
-          <pre class="preview-code-block">{{ textContent }}</pre>
-        </div>
-
-        <!-- 音频 -->
-        <div v-else-if="previewKind === 'audio' && blobUrl" class="preview-media-stage">
-          <el-icon :size="48" color="#6366f1"><Document /></el-icon>
-          <p class="media-filename">{{ target?.fileName }}</p>
-          <audio :src="blobUrl" controls class="preview-audio" />
-        </div>
-
-        <!-- 视频 -->
-        <div v-else-if="previewKind === 'video' && blobUrl" class="preview-media-stage">
-          <video :src="blobUrl" controls class="preview-video" />
-        </div>
-      </div>
+      <FilePreviewStage
+        ref="stageRef"
+        v-model:active-sheet="activeSheet"
+        :loading="loading"
+        :downloading="downloading"
+        :error-message="errorMessage"
+        :oversized-reason="oversizedReason"
+        :preview-kind="previewKind"
+        :blob-url="blobUrl"
+        :text-content="textContent"
+        :text-truncated="textTruncated"
+        :json-invalid="jsonInvalid"
+        :markdown-mode="markdownMode"
+        :csv-mode="csvMode"
+        :sheets="sheets"
+        :file-name="target?.fileName"
+        @retry="loadPreview"
+        @download="handleDownload"
+      />
     </div>
 
     <template #footer>
@@ -661,159 +337,6 @@ defineExpose({ open })
   font-family: var(--cudx-font-mono);
   font-size: 12px;
   word-break: break-all;
-}
-
-.preview-stage {
-  flex: 1;
-  min-height: 0;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-fill-color-lighter);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.preview-fallback {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: var(--cudx-bg-surface);
-}
-
-.preview-image-stage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 16px;
-}
-
-.preview-image {
-  max-width: 100%;
-  max-height: calc(100% - 28px);
-}
-
-.image-tip {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.preview-pdf-frame {
-  flex: 1;
-  width: 100%;
-  height: 100%;
-  border: none;
-  background: #525659;
-}
-
-.preview-docx-stage {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 16px;
-  background: var(--cudx-bg-canvas);
-}
-
-.docx-host :deep(.docx-wrapper) {
-  background: transparent;
-  padding: 0;
-}
-
-.docx-host :deep(.docx-wrapper > section.docx) {
-  margin: 0 auto 16px;
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.08);
-  border-radius: 4px;
-}
-
-.preview-sheet-stage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--cudx-bg-surface);
-  padding: 10px;
-}
-
-.sheet-tabs {
-  flex-shrink: 0;
-}
-
-.sheet-tabs :deep(.el-tabs__header) {
-  margin-bottom: 8px;
-}
-
-.sheet-table-wrap {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.preview-doc-stage {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  background: var(--cudx-bg-surface);
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.stage-alert {
-  flex-shrink: 0;
-}
-
-.markdown-body {
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--el-text-color-primary);
-}
-
-.preview-code-block {
-  margin: 0;
-  font-family: var(--cudx-font-mono);
-  font-size: 13px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--cudx-text-heading);
-}
-
-.preview-media-stage {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 24px;
-  background: var(--cudx-bg-surface);
-}
-
-.media-filename {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--el-text-color-primary);
-}
-
-.preview-audio {
-  width: min(480px, 100%);
-}
-
-.preview-video {
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: 6px;
-  background: #000;
 }
 </style>
 

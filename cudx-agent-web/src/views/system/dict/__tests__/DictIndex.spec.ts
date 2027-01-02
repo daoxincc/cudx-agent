@@ -48,6 +48,8 @@ describe('SystemDictsView 主从联动刷新', () => {
   it('初始化自动选中首个字典类型后立即加载对应字典项，切换类型与同类型刷新均准确拉取', async () => {
     const typeA = makeType('t-1', 'sys_status', '通用状态')
     const typeB = makeType('t-2', 'sys_yes_no', '是否枚举')
+    const dictSingleSpy = vi.spyOn(dictApi, 'getActiveData').mockResolvedValue([])
+    const dictBatchSpy = vi.spyOn(dictApi, 'batchGetActiveData').mockResolvedValue({})
     const pageTypesSpy = vi.spyOn(dictApi, 'pageTypes').mockResolvedValue({
       records: [typeA, typeB],
       total: 2,
@@ -115,12 +117,16 @@ describe('SystemDictsView 主从联动刷新', () => {
       wrapper.unmount()
       pageTypesSpy.mockRestore()
       listItemsSpy.mockRestore()
+      dictSingleSpy.mockRestore()
+      dictBatchSpy.mockRestore()
     }
   })
 
   it('左侧字典类型为空时不发起无效字典项请求，列表清空时同步清空右侧', async () => {
     const typeA = makeType('t-1', 'sys_status', '通用状态')
     let currentTypes: DictTypeItem[] = [typeA]
+    const dictSingleSpy = vi.spyOn(dictApi, 'getActiveData').mockResolvedValue([])
+    const dictBatchSpy = vi.spyOn(dictApi, 'batchGetActiveData').mockResolvedValue({})
     const pageTypesSpy = vi.spyOn(dictApi, 'pageTypes').mockImplementation(async () => ({
       records: currentTypes,
       total: currentTypes.length,
@@ -164,6 +170,8 @@ describe('SystemDictsView 主从联动刷新', () => {
       wrapper.unmount()
       pageTypesSpy.mockRestore()
       listItemsSpy.mockRestore()
+      dictSingleSpy.mockRestore()
+      dictBatchSpy.mockRestore()
     }
   })
 })

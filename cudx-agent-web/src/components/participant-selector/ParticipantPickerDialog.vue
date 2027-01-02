@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { ElMessage, type ElTree } from 'element-plus'
-import { Document, OfficeBuilding, Search, User, UserFilled } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import {
   systemApi,
   type OrgTreeNode,
@@ -13,6 +12,8 @@ import { i18n } from '@/locales'
 import CudxDialog from '@/components/CudxDialog.vue'
 import StarterRuleTab from './StarterRuleTab.vue'
 import SelectedSummaryPanel from './SelectedSummaryPanel.vue'
+import ParticipantSimpleListTab, { type SimplePickRow } from './ParticipantSimpleListTab.vue'
+import ParticipantOrgTab from './ParticipantOrgTab.vue'
 import {
   participantItemKey,
   type FormUserFieldOption,
@@ -40,49 +41,63 @@ const visible = shallowRef(false)
 const activeTab = shallowRef<ParticipantType>('USER')
 const draftList = ref<ParticipantItem[]>([])
 
-// 人员 Tab
 const userKeyword = shallowRef('')
 const userLoading = shallowRef(false)
 const userOptions = ref<UserOptionItem[]>([])
 let userDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
-// 角色 Tab
 const roleKeyword = shallowRef('')
 const roleLoading = shallowRef(false)
 const roleList = ref<RoleItem[]>([])
 const roleLoaded = shallowRef(false)
 
-// 组织 Tab
 const orgKeyword = shallowRef('')
 const orgLoading = shallowRef(false)
 const orgTree = ref<OrgTreeNode[]>([])
 const orgLoaded = shallowRef(false)
 const defaultOrgMode = shallowRef<OrgResolveMode>('MEMBERS')
-const orgTreeRef = ref<InstanceType<typeof ElTree> | null>(null)
 
-// 发起人维度 Tab
 const deptLeaderEscalate = shallowRef(false)
 const upperLeaderLevel = shallowRef(1)
 const upperLeaderEscalate = shallowRef(false)
 
-// 表单人员 Tab
 const formFieldKeyword = shallowRef('')
 
-const filteredRoles = computed(() => {
+const selectedUserIds = computed(
+  () => new Set(draftList.value.filter((i) => i.type === 'USER').map((i) => i.id))
+)
+const selectedRoleIds = computed(
+  () => new Set(draftList.value.filter((i) => i.type === 'ROLE').map((i) => i.id))
+)
+const selectedFormUserIds = computed(
+  () => new Set(draftList.value.filter((i) => i.type === 'FORM_USER').map((i) => i.id))
+)
+
+const userRows = computed<SimplePickRow[]>(() =>
+  userOptions.value.map((u) => ({
+    id: u.id,
+    name: u.nickname || u.username,
+    sub: u.username
+  }))
+)
+
+const filteredRoleRows = computed<SimplePickRow[]>(() => {
   const kw = roleKeyword.value.trim().toLowerCase()
-  if (!kw) return roleList.value
-  return roleList.value.filter(
-    (r) => r.roleName.toLowerCase().includes(kw) || r.roleCode.toLowerCase().includes(kw)
-  )
+  const list = kw
+    ? roleList.value.filter(
+        (r) => r.roleName.toLowerCase().includes(kw) || r.roleCode.toLowerCase().includes(kw)
+      )
+    : roleList.value
+  return list.map((r) => ({ id: r.roleCode, name: r.roleName, sub: r.roleCode }))
 })
 
-const filteredFormUserFields = computed(() => {
+const filteredFormUserRows = computed<SimplePickRow[]>(() => {
   const kw = formFieldKeyword.value.trim().toLowerCase()
   const list = Array.isArray(props.formUserFields) ? props.formUserFields : []
-  if (!kw) return list
-  return list.filter(
-    (f) => f.label.toLowerCase().includes(kw) || f.field.toLowerCase().includes(kw)
-  )
+  const matched = kw
+    ? list.filter((f) => f.label.toLowerCase().includes(kw) || f.field.toLowerCase().includes(kw))
+    : list
+  return matched.map((f) => ({ id: f.field, name: f.label, sub: f.field }))
 })
 
 function canAddMore(): boolean {
@@ -94,25 +109,15 @@ function canAddMore(): boolean {
   return true
 }
 
-function isUserSelected(id: string): boolean {
-  return draftList.value.some((i) => i.type === 'USER' && i.id === id)
-}
-
-function isRoleSelected(roleCode: string): boolean {
-  return draftList.value.some((i) => i.type === 'ROLE' && i.id === roleCode)
-}
-
 function isOrgSelected(orgId: string, mode: OrgResolveMode): boolean {
   return draftList.value.some(
     (i) => i.type === 'ORG' && i.id === orgId && (i.extra?.orgMode || 'MEMBERS') === mode
   )
 }
 
-function isFormUserSelected(field: string): boolean {
-  return draftList.value.some((i) => i.type === 'FORM_USER' && i.id === field)
-}
-
-function toggleUser(user: UserOptionItem) {
+function toggleUserById(userId: string) {
+  const user = userOptions.value.find((u) => u.id === userId)
+  if (!user) return
   const idx = draftList.value.findIndex((i) => i.type === 'USER' && i.id === user.id)
   if (idx >= 0) {
     draftList.value.splice(idx, 1)
@@ -126,7 +131,9 @@ function toggleUser(user: UserOptionItem) {
   }
 }
 
-function toggleRole(role: RoleItem) {
+function toggleRoleByCode(roleCode: string) {
+  const role = roleList.value.find((r) => r.roleCode === roleCode)
+  if (!role) return
   const idx = draftList.value.findIndex((i) => i.type === 'ROLE' && i.id === role.roleCode)
   if (idx >= 0) {
     draftList.value.splice(idx, 1)
@@ -222,7 +229,9 @@ function toggleDraftStarterEscalate(item: ParticipantItem, val: boolean) {
   }
 }
 
-function toggleFormUserField(opt: FormUserFieldOption) {
+function toggleFormUserByField(field: string) {
+  const opt = props.formUserFields.find((f) => f.field === field)
+  if (!opt) return
   const idx = draftList.value.findIndex((i) => i.type === 'FORM_USER' && i.id === opt.field)
   if (idx >= 0) {
     draftList.value.splice(idx, 1)
@@ -298,22 +307,12 @@ async function ensureOrgTreeLoaded() {
   }
 }
 
-function filterOrgNode(value: string, data: OrgTreeNode) {
-  if (!value) return true
-  const kw = value.toLowerCase()
-  return data.orgName.toLowerCase().includes(kw) || (data.orgCode || '').toLowerCase().includes(kw)
-}
-
 watch(userKeyword, (val) => {
   if (!visible.value) return
   if (userDebounceTimer) clearTimeout(userDebounceTimer)
   userDebounceTimer = setTimeout(() => {
     void fetchUsers(val)
   }, 240)
-})
-
-watch(orgKeyword, (val) => {
-  orgTreeRef.value?.filter(val)
 })
 
 watch(activeTab, (tab) => {
@@ -369,127 +368,47 @@ defineExpose({ open })
         <el-tabs v-model="activeTab" class="selector-tabs">
           <!-- 按人员 -->
           <el-tab-pane v-if="allowedTypes.includes('USER')" :label="t('components.participantSelector.tabUser')" name="USER">
-            <div class="tab-search">
-              <!-- 搜索姓名或账号 -->
-              <el-input
-                v-model="userKeyword"
-                :prefix-icon="Search"
-                :placeholder="t('components.participantSelector.searchUserPlaceholder')"
-                clearable
-                size="small"
-              />
-            </div>
-            <div v-loading="userLoading" class="tab-scroll-list">
-              <div
-                v-for="u in userOptions"
-                :key="u.id"
-                class="pick-row"
-                :class="{ 'is-checked': isUserSelected(u.id) }"
-                @click="toggleUser(u)"
-              >
-                <el-checkbox :model-value="isUserSelected(u.id)" @click.stop @change="toggleUser(u)" />
-                <el-icon class="pick-icon pick-icon--user"><User /></el-icon>
-                <div class="pick-row__text">
-                  <span class="pick-row__name">{{ u.nickname || u.username }}</span>
-                  <span class="pick-row__sub">{{ u.username }}</span>
-                </div>
-              </div>
-              <!-- 未找到匹配人员 -->
-              <el-empty
-                v-if="!userLoading && userOptions.length === 0"
-                :description="t('components.participantSelector.emptyUser')"
-                :image-size="48"
-              />
-            </div>
+            <!-- i18n(search-placeholder): 搜索姓名或账号 -->
+            <!-- i18n(empty-description): 未找到匹配人员 -->
+            <ParticipantSimpleListTab
+              v-model:keyword="userKeyword"
+              :items="userRows"
+              :selected-ids="selectedUserIds"
+              :loading="userLoading"
+              :search-placeholder="t('components.participantSelector.searchUserPlaceholder')"
+              :empty-description="t('components.participantSelector.emptyUser')"
+              icon-kind="user"
+              @toggle="toggleUserById"
+            />
           </el-tab-pane>
 
           <!-- 按角色 -->
           <el-tab-pane v-if="allowedTypes.includes('ROLE')" :label="t('components.participantSelector.tabRole')" name="ROLE">
-            <div class="tab-search">
-              <!-- 搜索角色名称或编码 -->
-              <el-input
-                v-model="roleKeyword"
-                :prefix-icon="Search"
-                :placeholder="t('components.participantSelector.searchRolePlaceholder')"
-                clearable
-                size="small"
-              />
-            </div>
-            <div v-loading="roleLoading" class="tab-scroll-list">
-              <div
-                v-for="r in filteredRoles"
-                :key="r.roleCode"
-                class="pick-row"
-                :class="{ 'is-checked': isRoleSelected(r.roleCode) }"
-                @click="toggleRole(r)"
-              >
-                <el-checkbox :model-value="isRoleSelected(r.roleCode)" @click.stop @change="toggleRole(r)" />
-                <el-icon class="pick-icon pick-icon--role"><UserFilled /></el-icon>
-                <div class="pick-row__text">
-                  <span class="pick-row__name">{{ r.roleName }}</span>
-                  <span class="pick-row__sub">{{ r.roleCode }}</span>
-                </div>
-              </div>
-              <!-- 暂无匹配角色 -->
-              <el-empty
-                v-if="!roleLoading && filteredRoles.length === 0"
-                :description="t('components.participantSelector.emptyRole')"
-                :image-size="48"
-              />
-            </div>
+            <!-- i18n(search-placeholder): 搜索角色名称或编码 -->
+            <!-- i18n(empty-description): 暂无匹配角色 -->
+            <ParticipantSimpleListTab
+              v-model:keyword="roleKeyword"
+              :items="filteredRoleRows"
+              :selected-ids="selectedRoleIds"
+              :loading="roleLoading"
+              :search-placeholder="t('components.participantSelector.searchRolePlaceholder')"
+              :empty-description="t('components.participantSelector.emptyRole')"
+              icon-kind="role"
+              @toggle="toggleRoleByCode"
+            />
           </el-tab-pane>
 
           <!-- 按组织机构 -->
           <el-tab-pane v-if="allowedTypes.includes('ORG')" :label="t('components.participantSelector.tabOrg')" name="ORG">
-            <div class="tab-search tab-search--org">
-              <!-- 搜索组织名称或编码 -->
-              <el-input
-                v-model="orgKeyword"
-                :prefix-icon="Search"
-                :placeholder="t('components.participantSelector.searchOrgPlaceholder')"
-                clearable
-                size="small"
-              />
-              <el-radio-group v-if="enableOrgLeaderMode" v-model="defaultOrgMode" size="small">
-                <!-- 按全员 -->
-                <el-radio-button value="MEMBERS">{{ t('components.participantSelector.orgModeByMembers') }}</el-radio-button>
-                <!-- 按负责人 -->
-                <el-radio-button value="LEADER">{{ t('components.participantSelector.orgModeByLeader') }}</el-radio-button>
-              </el-radio-group>
-            </div>
-            <div v-loading="orgLoading" class="tab-scroll-list">
-              <el-tree
-                ref="orgTreeRef"
-                :data="orgTree"
-                node-key="id"
-                default-expand-all
-                :expand-on-click-node="false"
-                :filter-node-method="filterOrgNode as any"
-                :props="{ label: 'orgName', children: 'children' }"
-              >
-                <template #default="{ data }">
-                  <div class="org-tree-row" @click.stop="toggleOrg(data)">
-                    <el-checkbox
-                      :model-value="isOrgSelected(data.id, defaultOrgMode)"
-                      @click.stop
-                      @change="toggleOrg(data)"
-                    />
-                    <el-icon class="pick-icon pick-icon--org"><OfficeBuilding /></el-icon>
-                    <span class="org-tree-row__name">{{ data.orgName }}</span>
-                    <span v-if="data.leaderName" class="org-tree-row__leader">
-                      <!-- 负责人：{name} -->
-                      {{ t('components.participantSelector.orgLeaderPrefix', { name: data.leaderName }) }}
-                    </span>
-                  </div>
-                </template>
-              </el-tree>
-              <!-- 暂无组织机构数据 -->
-              <el-empty
-                v-if="!orgLoading && orgTree.length === 0"
-                :description="t('components.participantSelector.emptyOrg')"
-                :image-size="48"
-              />
-            </div>
+            <ParticipantOrgTab
+              v-model:keyword="orgKeyword"
+              v-model:org-mode="defaultOrgMode"
+              :org-tree="orgTree"
+              :loading="orgLoading"
+              :enable-org-leader-mode="enableOrgLeaderMode"
+              :is-org-selected="isOrgSelected"
+              @toggle="toggleOrg"
+            />
           </el-tab-pane>
 
           <!-- 发起人相关 -->
@@ -507,46 +426,21 @@ defineExpose({ open })
 
           <!-- 表单人员 -->
           <el-tab-pane v-if="allowedTypes.includes('FORM_USER')" :label="t('components.participantSelector.tabFormUser')" name="FORM_USER">
-            <div class="tab-search">
-              <!-- 搜索表单人员字段名称或编码 -->
-              <el-input
-                v-model="formFieldKeyword"
-                :prefix-icon="Search"
-                :placeholder="t('components.participantSelector.searchFormFieldPlaceholder')"
-                clearable
-                size="small"
-              />
-            </div>
-            <div class="tab-scroll-list">
-              <div
-                v-for="f in filteredFormUserFields"
-                :key="f.field"
-                class="pick-row"
-                :class="{ 'is-checked': isFormUserSelected(f.field) }"
-                @click="toggleFormUserField(f)"
-              >
-                <el-checkbox
-                  :model-value="isFormUserSelected(f.field)"
-                  @click.stop
-                  @change="toggleFormUserField(f)"
-                />
-                <el-icon class="pick-icon pick-icon--form"><Document /></el-icon>
-                <div class="pick-row__text">
-                  <span class="pick-row__name">{{ f.label }}</span>
-                  <span class="pick-row__sub">{{ f.field }}</span>
-                </div>
-              </div>
-              <!-- 当前表单暂无「人员选择」字段，请先在表单设计中添加 / 未找到匹配的表单人员字段 -->
-              <el-empty
-                v-if="filteredFormUserFields.length === 0"
-                :description="
-                  formUserFields.length === 0
-                    ? t('components.participantSelector.emptyFormFieldsNotConfigured')
-                    : t('components.participantSelector.emptyFormFieldsNoMatch')
-                "
-                :image-size="48"
-              />
-            </div>
+            <!-- i18n(search-placeholder): 搜索表单人员字段名称或编码 -->
+            <!-- i18n(empty-description): 当前表单暂无「人员选择」字段 / 未找到匹配的表单人员字段 -->
+            <ParticipantSimpleListTab
+              v-model:keyword="formFieldKeyword"
+              :items="filteredFormUserRows"
+              :selected-ids="selectedFormUserIds"
+              :search-placeholder="t('components.participantSelector.searchFormFieldPlaceholder')"
+              :empty-description="
+                formUserFields.length === 0
+                  ? t('components.participantSelector.emptyFormFieldsNotConfigured')
+                  : t('components.participantSelector.emptyFormFieldsNoMatch')
+              "
+              icon-kind="form"
+              @toggle="toggleFormUserByField"
+            />
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -609,100 +503,5 @@ defineExpose({ open })
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.tab-search {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--cudx-border-lighter);
-  flex-shrink: 0;
-}
-
-.tab-search--org {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.tab-scroll-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 10px;
-}
-
-.pick-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background-color 0.12s ease;
-}
-
-.pick-row:hover {
-  background: var(--cudx-bg-subtle);
-}
-
-.pick-row.is-checked {
-  background: var(--cudx-accent-bg);
-}
-
-.pick-icon {
-  flex-shrink: 0;
-}
-
-.pick-icon--user {
-  color: #2563eb;
-}
-
-.pick-icon--role {
-  color: #d97706;
-}
-
-.pick-icon--org {
-  color: #059669;
-}
-
-.pick-icon--form {
-  color: #6366f1;
-}
-
-.pick-row__text {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.pick-row__name {
-  font-size: 13px;
-  color: var(--cudx-text-heading);
-  font-weight: 500;
-}
-
-.pick-row__sub {
-  font-size: 11.5px;
-  color: var(--cudx-text-placeholder);
-  font-family: var(--cudx-font-mono);
-}
-
-.org-tree-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding-right: 8px;
-}
-
-.org-tree-row__name {
-  font-size: 13px;
-  color: var(--cudx-text-heading);
-}
-
-.org-tree-row__leader {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--cudx-text-muted);
 }
 </style>

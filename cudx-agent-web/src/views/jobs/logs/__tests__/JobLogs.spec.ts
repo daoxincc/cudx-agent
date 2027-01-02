@@ -1,8 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { expect, it, vi } from 'vitest'
 import { i18n } from '@/locales'
+import { dictApi } from '@/api/dict'
 import { jobApi } from '@/api/job'
 import JobLogs from '../Index.vue'
 
@@ -12,10 +14,12 @@ it('日志首屏按任务编号加载，切换任务、修改编码和重置均�
     routes: [{ path: '/jobs/logs', component: JobLogs }]
   })
   await router.push('/jobs/logs?jobId=first&jobCode=alpha')
+  const dictSpy = vi.spyOn(dictApi, 'batchGetActiveData').mockResolvedValue({})
+  const dictSingleSpy = vi.spyOn(dictApi, 'getActiveData').mockResolvedValue([])
   const page = vi.spyOn(jobApi, 'pageLogs').mockResolvedValue({ records: [], total: 0, pageNum: 1, pageSize: 20 })
   const wrapper = mount(JobLogs, {
     global: {
-      plugins: [router, i18n, ElementPlus],
+      plugins: [createPinia(), router, i18n, ElementPlus],
       stubs: { AuthPermission: true, BizDictSelect: true, DetailDrawer: true, CleanDialog: true }
     }
   })
@@ -41,5 +45,7 @@ it('日志首屏按任务编号加载，切换任务、修改编码和重置均�
   } finally {
     wrapper.unmount()
     page.mockRestore()
+    dictSpy.mockRestore()
+    dictSingleSpy.mockRestore()
   }
 })

@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN'
@@ -10,6 +11,13 @@ const { publishDefinitionMock, pageDefinitionsMock, reloadMock, successMock } = 
   pageDefinitionsMock: vi.fn(),
   reloadMock: vi.fn(),
   successMock: vi.fn()
+}))
+
+vi.mock('@/api/dict', () => ({
+  dictApi: {
+    getActiveData: vi.fn().mockResolvedValue([]),
+    batchGetActiveData: vi.fn().mockResolvedValue({})
+  }
 }))
 
 vi.mock('@/api/workflow', () => ({
@@ -52,7 +60,7 @@ function mountIndex() {
   })
   return mount(DefinitionsIndex, {
     global: {
-      plugins: [i18n],
+      plugins: [createPinia(), i18n],
       stubs: {
         CudxPage: { template: '<div><slot name="actions" /><slot /></div>' },
         CudxTable: {
@@ -71,6 +79,10 @@ function mountIndex() {
           template: '<div><slot :row="row" /></div>'
         },
         AuthPermission: { props: ['perm'], template: '<slot />' },
+        CudxLinkButton: {
+          emits: ['click'],
+          template: '<button @click="$emit(\'click\')"><slot /></button>'
+        },
         ElButton: {
           emits: ['click'],
           template: '<button @click="$emit(\'click\')"><slot /></button>'

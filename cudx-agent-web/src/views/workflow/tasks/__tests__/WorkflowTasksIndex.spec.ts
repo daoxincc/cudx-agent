@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, KeepAlive, nextTick, reactive, ref } from 'vue'
+import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { i18n } from '@/locales'
 import WorkflowTasksIndex from '../Index.vue'
+
+vi.mock('@/api/dict', () => ({
+  dictApi: {
+    getActiveData: vi.fn().mockResolvedValue([]),
+    batchGetActiveData: vi.fn().mockResolvedValue({})
+  }
+}))
 
 const mockRoute = reactive<{ query: Record<string, any> }>({
   query: {}
@@ -62,7 +70,7 @@ describe('WorkflowTasksIndex (WF-14)', () => {
 
   function mountTasks() {
     return mount(WorkflowTasksIndex, {
-      global: { plugins: [i18n], stubs: createStubs() }
+      global: { plugins: [createPinia(), i18n], stubs: createStubs() }
     })
   }
 
@@ -74,7 +82,7 @@ describe('WorkflowTasksIndex (WF-14)', () => {
       }
     })
     const wrapper = mount(Host, {
-      global: { plugins: [i18n], stubs: createStubs() }
+      global: { plugins: [createPinia(), i18n], stubs: createStubs() }
     })
     return { wrapper, showTasks }
   }

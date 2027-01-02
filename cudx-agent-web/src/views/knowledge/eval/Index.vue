@@ -1,27 +1,16 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  DataAnalysis,
-  Delete,
-  Download,
-  List,
-  Plus,
-  Refresh,
-  Switch,
-  Upload,
-  VideoPause,
-  VideoPlay
-} from '@element-plus/icons-vue'
+import { Plus, Switch, Upload, VideoPlay } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import { kbApi, type KnowledgeBase } from '@/api/kb'
-import { logWarn } from '@/utils/errorLog'
+import { isUserCancelError, logWarn } from '@/utils/errorLog'
 import {
   ragEvalApi,
   type RagEvalDataset,
@@ -29,30 +18,31 @@ import {
   type RagEvalResultSummary,
   type RagEvalRun
 } from '@/api/ragEval'
-import { useDictStore } from '@/stores/dict'
 import { useDict } from '@/composables/useDict'
-import { formatDateTime, formatDuration } from '@/utils/date'
+import { formatDuration } from '@/utils/date'
 import { showApiError } from '@/utils/http'
 import EvalDatasetDialog from './EvalDatasetDialog.vue'
 import EvalDatasetDrawer from './EvalDatasetDrawer.vue'
 import EvalRunDialog from './EvalRunDialog.vue'
 import EvalResultDrawer from './EvalResultDrawer.vue'
 import EvalDiffDrawer from './EvalDiffDrawer.vue'
+import EvalRunControlBar from './EvalRunControlBar.vue'
+import EvalRunMetricsBar from './EvalRunMetricsBar.vue'
 
 defineOptions({
   name: 'KbEvalView'
 })
 
 const { t } = useI18n()
-const dictStore = useDictStore()
 useDict('rag_eval_run_status', 'rag_eval_error_type')
+
 const kbs = ref<KnowledgeBase[]>([])
 const datasets = ref<RagEvalDataset[]>([])
 const runs = ref<RagEvalRun[]>([])
-const activeDatasetId = ref('')
-const activeRunId = ref('')
-const loadingRuns = ref(false)
-const exporting = ref(false)
+const activeDatasetId = shallowRef('')
+const activeRunId = shallowRef('')
+const loadingRuns = shallowRef(false)
+const exporting = shallowRef(false)
 
 const resultTableRef = ref<CudxTableInstance<RagEvalResultSummary> | null>(null)
 const resultQuery = reactive<{
@@ -68,21 +58,17 @@ const resultQuery = reactive<{
 })
 
 // 弹窗与抽屉状态
-const datasetDialogVisible = ref(false)
-const datasetDialogMode = ref<'create' | 'import'>('create')
-const datasetDrawerVisible = ref(false)
+const datasetDialogVisible = shallowRef(false)
+const datasetDialogMode = shallowRef<'create' | 'import'>('create')
+const datasetDrawerVisible = shallowRef(false)
 const datasetDrawerRef = ref<InstanceType<typeof EvalDatasetDrawer> | null>(null)
-const runDialogVisible = ref(false)
-const diffDrawerVisible = ref(false)
-const resultDrawerVisible = ref(false)
-const activeResultId = ref<string | null>(null)
+const runDialogVisible = shallowRef(false)
+const diffDrawerVisible = shallowRef(false)
+const resultDrawerVisible = shallowRef(false)
+const activeResultId = shallowRef<string | null>(null)
 
 const activeDataset = computed(() => datasets.value.find((d) => d.id === activeDatasetId.value) || null)
 const activeRun = computed(() => runs.value.find((r) => r.id === activeRunId.value) || null)
-const errorTypeDict = computed(() => dictStore.getItems('rag_eval_error_type'))
-
-const summaryMetrics = computed(() => activeRun.value?.summaryMetrics || {})
-const errorCounts = computed(() => summaryMetrics.value.errorCounts || {})
 
 const runProgress = computed(() => {
   if (!activeRun.value || !activeRun.value.totalCount) return 0
@@ -223,7 +209,7 @@ async function handleDeleteDataset() {
     await loadKbsAndDatasets()
   } catch (err) {
     // 删除评测集失败
-    if (err !== 'cancel') showApiError(err, t('knowledge.eval.deleteDatasetFailed'))
+    if (!isUserCancelError(err)) showApiError(err, t('knowledge.eval.deleteDatasetFailed'))
   }
 }
 
@@ -271,7 +257,7 @@ async function handleDeleteRun() {
     await loadRuns()
   } catch (err) {
     // 删除评测实验失败
-    if (err !== 'cancel') showApiError(err, t('knowledge.eval.deleteRunFailed'))
+    if (!isUserCancelError(err)) showApiError(err, t('knowledge.eval.deleteRunFailed'))
   }
 }
 
@@ -341,139 +327,34 @@ onMounted(() => {
     </template>
 
     <!-- 评测集与实验切换栏 -->
-    <div class="control-bar">
-      <div class="selector-group">
-        <!-- 评测集 -->
-        <span class="bar-label">{{ t('knowledge.eval.datasetLabel') }}</span>
-        <!-- 请选择或新建评测集 -->
-        <el-select
-          v-model="activeDatasetId"
-          :placeholder="t('knowledge.eval.selectOrCreateDataset')"
-          filterable
-          style="width: 240px"
-          @change="handleDatasetChange"
-        >
-          <!-- {name} ({count}条) -->
-          <el-option
-            v-for="ds in datasets"
-            :key="ds.id"
-            :label="t('knowledge.eval.datasetOptionLabel', { name: ds.name, count: ds.queryCount })"
-            :value="ds.id"
-          />
-        </el-select>
-        <el-button v-if="activeDataset" :icon="List" @click="datasetDrawerVisible = true">
-          <!-- 管理条目 -->
-          {{ t('knowledge.eval.manageQueriesBtn') }}
-        </el-button>
-        <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
-          <el-button v-if="activeDataset" link type="danger" :icon="Delete" @click="handleDeleteDataset">
-            <!-- 删除 -->
-            {{ t('common.delete') }}
-          </el-button>
-        </AuthPermission>
-      </div>
-
-      <div class="selector-group">
-        <!-- 实验批次 -->
-        <span class="bar-label">{{ t('knowledge.eval.runBatchLabel') }}</span>
-        <!-- 暂无实验记录 -->
-        <el-select
-          v-model="activeRunId"
-          v-loading="loadingRuns"
-          :placeholder="t('knowledge.eval.noRunsPlaceholder')"
-          filterable
-          style="width: 280px"
-          @change="handleRunChange"
-        >
-          <el-option v-for="r in runs" :key="r.id" :label="`${r.runName} (${formatDateTime(r.createdAt)})`" :value="r.id" />
-        </el-select>
-        <BizDictTag v-if="activeRun" code="rag_eval_run_status" :value="activeRun.status" />
-      </div>
-
-      <div v-if="activeRun" class="run-actions">
-        <el-progress
-          v-if="isRunInProgress"
-          :percentage="runProgress"
-          :stroke-width="10"
-          style="width: 140px"
-        />
-        <AuthPermission v-if="isRunInProgress" :perm="['kb:eval:run', 'kb:eval:manage', 'kb:manage']">
-          <!-- 取消 -->
-          <el-button :icon="VideoPause" type="warning" plain @click="handleCancelRun">{{ t('common.cancel') }}</el-button>
-        </AuthPermission>
-        <!-- 刷新 -->
-        <el-button :icon="Refresh" @click="loadRuns(activeRunId)">{{ t('common.refresh') }}</el-button>
-        <el-button :icon="Download" :loading="exporting" @click="handleExportJsonl">
-          <!-- 导出 JSONL -->
-          {{ t('knowledge.eval.exportJsonlBtn') }}
-        </el-button>
-        <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
-          <el-button link type="danger" :icon="Delete" @click="handleDeleteRun">
-            <!-- 删除实验 -->
-            {{ t('knowledge.eval.deleteRunBtn') }}
-          </el-button>
-        </AuthPermission>
-      </div>
-    </div>
+    <EvalRunControlBar
+      v-model:active-dataset-id="activeDatasetId"
+      v-model:active-run-id="activeRunId"
+      :datasets="datasets"
+      :runs="runs"
+      :active-dataset="activeDataset"
+      :active-run="activeRun"
+      :loading-runs="loadingRuns"
+      :is-run-in-progress="isRunInProgress"
+      :run-progress="runProgress"
+      :exporting="exporting"
+      @dataset-change="handleDatasetChange"
+      @run-change="handleRunChange"
+      @manage-queries="datasetDrawerVisible = true"
+      @delete-dataset="handleDeleteDataset"
+      @cancel-run="handleCancelRun"
+      @refresh-run="loadRuns(activeRunId)"
+      @export-jsonl="handleExportJsonl"
+      @delete-run="handleDeleteRun"
+    />
 
     <!-- 汇总指标卡 + 错因分布筛选胶囊 -->
-    <template v-if="activeRun">
-      <div class="metrics-grid">
-        <div class="metric-card">
-          <div class="metric-label">Recall@10</div>
-          <div class="metric-value">{{ fmtPct(summaryMetrics.recallAt10) }}</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-label">Hit@5</div>
-          <div class="metric-value">{{ fmtPct(summaryMetrics.hitAt5) }}</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-label">Hit@1</div>
-          <div class="metric-value">{{ fmtPct(summaryMetrics.hitAt1) }}</div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-label">MRR@10 / NDCG@10</div>
-          <div class="metric-value">
-            {{ fmtPct(summaryMetrics.mrrAt10) }} / {{ fmtPct(summaryMetrics.ndcgAt10) }}
-          </div>
-        </div>
-        <div class="metric-card">
-          <!-- 域外拒答率 -->
-          <div class="metric-label">{{ t('knowledge.eval.metricOodRejectRate') }}</div>
-          <div class="metric-value">{{ fmtPct(summaryMetrics.oodRejectRate) }}</div>
-        </div>
-        <div class="metric-card">
-          <!-- P50 / P95 延迟 -->
-          <div class="metric-label">{{ t('knowledge.eval.metricLatency') }}</div>
-          <div class="metric-value">
-            {{ formatDuration(summaryMetrics.p50LatencyMs) }} / {{ formatDuration(summaryMetrics.p95LatencyMs) }}
-          </div>
-        </div>
-      </div>
-
-      <div class="bucket-bar">
-        <!-- 按错因快速过滤： -->
-        <span class="bucket-title"><el-icon><DataAnalysis /></el-icon> {{ t('knowledge.eval.filterByErrorBucket') }}</span>
-        <el-tag
-          class="bucket-chip"
-          :effect="resultQuery.errorType === '' ? 'dark' : 'plain'"
-          @click="selectErrorBucket('')"
-        >
-          <!-- 全部 ({count}) -->
-          {{ t('knowledge.eval.allWithCount', { count: summaryMetrics.totalCount ?? activeRun.completedCount }) }}
-        </el-tag>
-        <el-tag
-          v-for="item in errorTypeDict"
-          :key="item.value"
-          class="bucket-chip"
-          :type="(item.tagType as any) || 'info'"
-          :effect="resultQuery.errorType === item.value ? 'dark' : 'plain'"
-          @click="selectErrorBucket(item.value)"
-        >
-          {{ item.label }} ({{ errorCounts[item.value] ?? 0 }})
-        </el-tag>
-      </div>
-    </template>
+    <EvalRunMetricsBar
+      v-if="activeRun"
+      :run="activeRun"
+      :active-error-type="resultQuery.errorType"
+      @select-bucket="selectErrorBucket"
+    />
 
     <!-- Query 明细表 -->
     <CudxTable
@@ -613,94 +494,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.control-bar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: 6px;
-  background: var(--el-fill-color-lighter);
-  flex-shrink: 0;
-}
-
-.selector-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.bar-label {
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-}
-
-.run-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.metric-card {
-  padding: 10px 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  background: var(--el-fill-color-blank);
-}
-
-.metric-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.metric-value {
-  margin-top: 4px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.bucket-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-.bucket-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
-.bucket-chip {
-  cursor: pointer;
-  user-select: none;
-}
-
 .empty-stage {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-@media (max-width: 1280px) {
-  .metrics-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 </style>

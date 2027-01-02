@@ -3,11 +3,11 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { chatApi, streamChat, type ChatSession } from '@/api/chat'
+import { chatApi, type ChatSession } from '@/api/chat'
 import { fileApi } from '@/api/file'
-import { isAbortError, showApiError } from '@/utils/http'
+import { showApiError } from '@/utils/http'
 import { isUserCancelError, logWarn, withFallback } from '@/utils/errorLog'
-import { kbApi, type CitationItem, type KnowledgeBase } from '@/api/kb'
+import { kbApi, type KnowledgeBase } from '@/api/kb'
 import { modelApi, type ModelDefinition } from '@/api/model'
 import { skillsApi, type SkillSummary } from '@/api/skills'
 import { agentAppApi, type AgentAppItem } from '@/api/agentApp'
@@ -17,13 +17,9 @@ import ChatSessionSidebar from './ChatSessionSidebar.vue'
 import ChatHeaderBar from './ChatHeaderBar.vue'
 import ChatMessageFeed from './ChatMessageFeed.vue'
 import ChatInputArea from './ChatInputArea.vue'
-import type {
-  ChatMessageItem,
-  PendingAttachmentItem,
-  RequestStatusState,
-  SessionTokenStats,
-  ThinkingUiStatus
-} from './types'
+import { mapHistoryMessages } from './chatMessageMapper'
+import { useChatStream } from './useChatStream'
+import type { ChatMessageItem, PendingAttachmentItem, SessionTokenStats } from './types'
 
 defineOptions({ name: 'ChatView' })
 
@@ -55,10 +51,6 @@ const selectedAgentAppId = shallowRef<string | null>(null)
 const memoryDrawerRef = ref<InstanceType<typeof MemoryDrawer> | null>(null)
 
 const inputText = shallowRef('')
-const isStreaming = shallowRef(false)
-const currentRunId = shallowRef<string | null>(null)
-let abortController: AbortController | null = null
-
 const messages = ref<ChatMessageItem[]>([])
 const sessionTokens = reactive<SessionTokenStats>({ prompt: 0, completion: 0, cached: 0 })
 const enableWebSearch = shallowRef(false)
@@ -68,13 +60,6 @@ const authorizedSkills = ref<SkillSummary[]>([])
 const selectedSkills = ref<string[]>([])
 const pendingAttachments = ref<PendingAttachmentItem[]>([])
 const uploadingAttachment = shallowRef(false)
-
-const requestStatus = reactive<RequestStatusState>({
-  phase: 'idle',
-  label: '',
-  runId: null,
-  receivedAt: null
-})
 
 const chatModels = computed(() =>
   models.value.filter((m) => m.enabled !== false && (!m.model_type || m.model_type === 'CHAT'))
@@ -86,32 +71,22 @@ function setSessionTokens(prompt = 0, completion = 0, cached = 0) {
   sessionTokens.cached = Number(cached) || 0
 }
 
-function resetRequestStatus() {
-  requestStatus.phase = 'idle'
-  requestStatus.label = ''
-  requestStatus.runId = null
-  requestStatus.receivedAt = null
-}
-
-function safeParseJsonArray(raw: unknown): unknown[] {
-  if (Array.isArray(raw)) return raw
-  let text: string | null = null
-  if (typeof raw === 'string') {
-    text = raw
-  } else if (raw && typeof raw === 'object' && 'value' in raw && typeof (raw as { value: unknown }).value === 'string') {
-    text = (raw as { value: string }).value
+const { isStreaming, requestStatus, resetRequestStatus, sendMessage, stopStreaming } = useChatStream({
+  sessions,
+  currentSessionId,
+  selectedAgentAppId,
+  selectedModelId,
+  enableWebSearch,
+  selectedKbIds,
+  authorizedSkills,
+  selectedSkills,
+  pendingAttachments,
+  messages,
+  setSessionTokens,
+  onResyncSession: (sessionId) => {
+    void selectSession(sessionId)
   }
-  if (text && text.trim()) {
-    try {
-      const parsed = JSON.parse(text)
-      return Array.isArray(parsed) ? parsed : []
-    } catch (err: unknown) {
-      logWarn('AgentChat', '解析消息附加 JSON 数组失败，已降级为空数组', err)
-      return []
-    }
-  }
-  return []
-}
+})
 
 function resolvePreferredChatModelId(): string | null {
   const list = chatModels.value
@@ -181,27 +156,6 @@ async function handleModelChange(modelId: string | null) {
   }
 }
 
-function formatServerTime(iso?: string): string {
-  const date = iso ? new Date(iso) : new Date()
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleTimeString('zh-CN', { hour12: false })
-}
-
-function upsertThoughtStep(msg: ChatMessageItem, stepId: string, title: string, rawStatus?: string) {
-  if (!msg.thoughtSteps) {
-    msg.thoughtSteps = []
-  }
-  const status: 'loading' | 'success' | 'error' =
-    rawStatus === 'ERROR' ? 'error' : rawStatus === 'RUNNING' ? 'loading' : 'success'
-  const existing = msg.thoughtSteps.find((item) => item.id === stepId)
-  if (existing) {
-    existing.title = title
-    existing.status = status
-  } else {
-    msg.thoughtSteps.push({ id: stepId, title, status, isCanExpand: false, thinkContent: '' })
-  }
-}
-
 function toggleThinkingPanel(item: ChatMessageItem) {
   item.thinkingToggledManually = true
   item.thinkingExpanded = !item.thinkingExpanded
@@ -220,7 +174,6 @@ async function selectSession(id: string) {
     targetSession?.cached_tokens
   )
 
-  // 还原会话绑定的 Agent 应用及其关联配置
   if (targetSession?.agent_app_id) {
     const boundApp = workspaceApps.value.find((a) => a.id === targetSession.agent_app_id)
     if (boundApp) {
@@ -257,47 +210,12 @@ async function selectSession(id: string) {
       selectedModelId.value = resolvePreferredChatModelId()
     }
   }
+
   const list = await chatApi.listMessages(id)
   if (seq !== historyLoadSeq || currentSessionId.value !== id) {
     return
   }
-  messages.value = list.map((m: Record<string, any>) => {
-    const rawSteps = safeParseJsonArray(m.thought_steps) as Array<Record<string, any>>
-    const thoughtSteps = rawSteps.map((s, idx) => ({
-      id: s.stepId || String(idx),
-      title: s.title || '',
-      status: (s.status === 'RUNNING'
-        ? 'loading'
-        : s.status === 'ERROR' || s.status === 'CANCELLED'
-          ? 'error'
-          : 'success') as 'loading' | 'success' | 'error',
-      isCanExpand: false,
-      thinkContent: ''
-    }))
-    const rawCitations = safeParseJsonArray(m.citations) as CitationItem[]
-    const citations: CitationItem[] = []
-    for (const item of rawCitations) {
-      if (
-        item &&
-        !citations.some((c) => c.id === item.id && c.urlOrFileName === item.urlOrFileName)
-      ) {
-        citations.push(item)
-      }
-    }
-    const hasError = m.status === 'ERROR'
-    return {
-      key: m.id,
-      role: m.role === 'USER' ? 'user' : 'assistant',
-      placement: m.role === 'USER' ? 'end' : 'start',
-      content: m.content || '',
-      isMarkdown: m.role !== 'USER',
-      thinkingContent: m.thinking_content || '',
-      thinkingStatus: (hasError ? 'error' : 'end') as ThinkingUiStatus,
-      thinkingExpanded: false,
-      thoughtSteps,
-      citations
-    }
-  })
+  messages.value = mapHistoryMessages(list)
 }
 
 function createNewSession() {
@@ -395,217 +313,7 @@ async function handleSend() {
   const text = inputText.value.trim()
   if (!text || isStreaming.value) return
   inputText.value = ''
-  isStreaming.value = true
-  requestStatus.phase = 'sending'
-  requestStatus.label = '正在发送消息至服务端...'
-  requestStatus.runId = null
-  requestStatus.receivedAt = null
-
-  messages.value.push({ key: `u-${Date.now()}`, role: 'user', placement: 'end', content: text })
-  const assistantMsg = reactive<ChatMessageItem>({
-    key: `a-${Date.now()}`,
-    role: 'assistant',
-    placement: 'start',
-    content: '',
-    isMarkdown: true,
-    loading: true,
-    thinkingContent: '',
-    thinkingStatus: 'start',
-    thinkingExpanded: true,
-    thinkingToggledManually: false,
-    thoughtSteps: [],
-    citations: []
-  })
-  messages.value.push(assistantMsg)
-
-  const attachmentIds = pendingAttachments.value.map((a) => a.id)
-  pendingAttachments.value = []
-
-  const mentionedFromText = Array.from(text.matchAll(/\/([a-zA-Z0-9_-]+)/g)).map((m) => m[1])
-  const allowedSkillNames = new Set(authorizedSkills.value.map((s) => s.name))
-  const mergedSkills = Array.from(new Set([...selectedSkills.value, ...mentionedFromText])).filter((s) =>
-    allowedSkillNames.has(s)
-  )
-
-  abortController = new AbortController()
-  let activeStreamSessionId: string | null = currentSessionId.value
-  try {
-    await streamChat(
-      {
-        sessionId: activeStreamSessionId,
-        agentAppId: selectedAgentAppId.value,
-        message: text,
-        modelId: selectedModelId.value,
-        enableWebSearch: enableWebSearch.value,
-        knowledgeBaseIds: selectedKbIds.value,
-        attachmentDocIds: attachmentIds,
-        mentionedSkills: mergedSkills
-      },
-      (event, data) => {
-        if (event === 'ack') {
-          currentRunId.value = data.runId
-          requestStatus.phase = 'received'
-          requestStatus.runId = data.runId
-          requestStatus.receivedAt = formatServerTime(data.receivedAt)
-          requestStatus.label = data.message || '服务端已收到消息，正在处理中...'
-          if (!activeStreamSessionId && data.sessionId) {
-            activeStreamSessionId = data.sessionId
-            if (!currentSessionId.value) {
-              currentSessionId.value = data.sessionId
-            }
-            void chatApi.listSessions().then((s) => (sessions.value = s))
-          }
-        } else if (event === 'meta') {
-          currentRunId.value = data.runId
-          if (!requestStatus.runId && data.runId) {
-            requestStatus.runId = data.runId
-          }
-          if (!activeStreamSessionId && data.sessionId) {
-            activeStreamSessionId = data.sessionId
-            if (!currentSessionId.value) {
-              currentSessionId.value = data.sessionId
-            }
-            void chatApi.listSessions().then((s) => (sessions.value = s))
-          }
-        } else if (event === 'thought_step') {
-          upsertThoughtStep(assistantMsg, data.stepId || String(Date.now()), data.title, data.status)
-          if (data.status === 'RUNNING' && requestStatus.phase !== 'streaming') {
-            requestStatus.label = data.title
-          }
-        } else if (event === 'thinking') {
-          const delta = data.delta || ''
-          if (delta) {
-            assistantMsg.thinkingContent = (assistantMsg.thinkingContent || '') + delta
-            assistantMsg.thinkingStatus = 'thinking'
-            if (!assistantMsg.thinkingToggledManually) {
-              assistantMsg.thinkingExpanded = true
-            }
-            requestStatus.phase = 'streaming'
-            requestStatus.label = '模型正在深度思考...'
-          }
-        } else if (event === 'citation') {
-          if (!assistantMsg.citations) assistantMsg.citations = []
-          if (
-            data &&
-            !assistantMsg.citations.some(
-              (c) => c.id === data.id && c.urlOrFileName === data.urlOrFileName
-            )
-          ) {
-            assistantMsg.citations.push(data as CitationItem)
-          }
-        } else if (event === 'text_delta') {
-          assistantMsg.loading = false
-          if (assistantMsg.thinkingStatus === 'thinking' || assistantMsg.thinkingStatus === 'start') {
-            assistantMsg.thinkingStatus = 'end'
-            if (!assistantMsg.thinkingToggledManually) {
-              assistantMsg.thinkingExpanded = false
-            }
-          }
-          assistantMsg.content += data.delta || ''
-          if (requestStatus.phase !== 'streaming' || requestStatus.label === '模型正在深度思考...') {
-            requestStatus.phase = 'streaming'
-            requestStatus.label = '正在流式生成回复...'
-          }
-        } else if (event === 'tool_approval_required') {
-          const approvalId = String(data?.approvalId || '')
-          const endpointName = String(data?.endpointName || data?.endpointCode || '外部业务操作')
-          const httpMethod = String(data?.httpMethod || 'POST')
-          const paramsPreview = JSON.stringify(data?.params || {}, null, 2)
-          requestStatus.label = `等待人工确认高危操作：${endpointName}`
-          if (approvalId) {
-            void ElMessageBox.confirm(
-              `智能体请求执行高危操作「${endpointName}」(${httpMethod})，参数：${paramsPreview}。是否允许继续执行？`,
-              '高危工具执行确认',
-              {
-                type: 'warning',
-                confirmButtonText: '允许执行',
-                cancelButtonText: '拒绝执行',
-                distinguishCancelAndClose: true
-              }
-            )
-              .then(() => chatApi.submitToolApprovalDecision(approvalId, true, '用户已确认执行'))
-              .catch(() => chatApi.submitToolApprovalDecision(approvalId, false, '用户拒绝执行'))
-          }
-        } else if (event === 'cancelled') {
-          assistantMsg.loading = false
-          assistantMsg.thinkingStatus = 'end'
-          requestStatus.phase = 'idle'
-          requestStatus.label = '已中止生成'
-        } else if (event === 'done') {
-          assistantMsg.loading = false
-          assistantMsg.thinkingStatus = 'end'
-          if (!assistantMsg.thinkingToggledManually) {
-            assistantMsg.thinkingExpanded = false
-          }
-          if (
-            data.sessionPromptTokens !== undefined ||
-            data.sessionCompletionTokens !== undefined ||
-            data.sessionCachedTokens !== undefined
-          ) {
-            const targetSessionId = activeStreamSessionId ?? data.sessionId ?? null
-            const nextPrompt = Number(data.sessionPromptTokens ?? 0)
-            const nextCompletion = Number(data.sessionCompletionTokens ?? 0)
-            const nextCached = Number(data.sessionCachedTokens ?? 0)
-            if (targetSessionId) {
-              const targetSession = sessions.value.find((s) => s.id === targetSessionId)
-              if (targetSession) {
-                targetSession.prompt_tokens = nextPrompt
-                targetSession.completion_tokens = nextCompletion
-                targetSession.cached_tokens = nextCached
-              }
-            }
-            if (targetSessionId && targetSessionId === currentSessionId.value) {
-              setSessionTokens(nextPrompt, nextCompletion, nextCached)
-            }
-          }
-          requestStatus.phase = 'done'
-          requestStatus.label = data.totalDurationMs
-            ? `处理完成（耗时 ${(data.totalDurationMs / 1000).toFixed(1)}s）`
-            : '处理完成'
-        } else if (event === 'resync_required') {
-          assistantMsg.loading = false
-          assistantMsg.thinkingStatus = 'end'
-          requestStatus.phase = 'idle'
-          requestStatus.label = '流式缓冲已过期，正在同步最新会话记录...'
-          const targetSessionId = activeStreamSessionId ?? currentSessionId.value
-          if (targetSessionId && targetSessionId === currentSessionId.value) {
-            void selectSession(targetSessionId)
-          }
-        } else if (event === 'error') {
-          assistantMsg.loading = false
-          assistantMsg.thinkingStatus = 'error'
-          requestStatus.phase = 'error'
-          requestStatus.label = `处理失败: ${data.message || '未知错误'}`
-          ElMessage.error(data.message || '生成失败')
-        }
-      },
-      abortController.signal
-    )
-  } catch (e: unknown) {
-    assistantMsg.loading = false
-    if (isAbortError(e)) {
-      requestStatus.phase = 'cancelled'
-      requestStatus.label = '已手动中止生成'
-    } else {
-      requestStatus.phase = 'error'
-      requestStatus.label = `请求异常: ${e instanceof Error ? e.message : '未知错误'}`
-      showApiError(e, '对话请求失败')
-    }
-  } finally {
-    assistantMsg.loading = false
-    isStreaming.value = false
-    currentRunId.value = null
-  }
-}
-
-async function handleStop() {
-  if (currentRunId.value) {
-    await chatApi.cancelRun(currentRunId.value).catch((err: unknown) => {
-      logWarn('AgentChat', '通知后端取消当前推理运行失败', err)
-    })
-  }
-  abortController?.abort()
-  isStreaming.value = false
+  await sendMessage(text)
 }
 
 async function refreshAuthorizedSkills() {
@@ -691,7 +399,6 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  abortController?.abort()
   if (props.embedded) {
     chatDrawerStore.setStreaming(false)
   }
@@ -740,7 +447,7 @@ onBeforeUnmount(() => {
         :uploading-attachment="uploadingAttachment"
         :session-tokens="sessionTokens"
         @send="handleSend"
-        @stop="handleStop"
+        @stop="stopStreaming"
         @upload-file="handleUploadAttachment"
         @add-skill="handleAddSkill"
         @remove-skill="handleRemoveSkill"

@@ -6,7 +6,6 @@ import { Check, Close, Plus, Switch } from '@element-plus/icons-vue'
 import {
   workflowApi,
   type FieldPermission,
-  type WorkflowGraphData,
   type WorkflowInstanceDetail,
   type WorkflowListenerLog,
   type WorkflowTask
@@ -25,16 +24,18 @@ import {
   parseFormSchema,
   type FormSchemaV2
 } from '@/utils/workflowForm'
-import { getReturnTargetIds } from '@/utils/workflowReturn'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import WorkflowFormRenderer from '@/components/workflow/WorkflowFormRenderer.vue'
 import WorkflowStatusGraph from '@/components/workflow/WorkflowStatusGraph.vue'
 import InstanceExecutionTimeline from './InstanceExecutionTimeline.vue'
 import InstanceListenerLogs from './InstanceListenerLogs.vue'
-import TaskAdvancedActionDialog, {
-  type RejectStrategy,
-  type ReturnableNodeItem
-} from './TaskAdvancedActionDialog.vue'
+import InstanceApprovalRecords from './InstanceApprovalRecords.vue'
+import TaskAdvancedActionDialog from './TaskAdvancedActionDialog.vue'
+import {
+  parseInstanceGraph,
+  resolveNodeRejectConfig,
+  resolveReturnableNodes
+} from './instanceReturnResolver'
 
 const props = withDefaults(
   defineProps<{
@@ -90,90 +91,20 @@ watch(visible, (isOpen) => {
   }
 })
 
-const parsedGraph = computed<WorkflowGraphData>(() => {
-  try {
-    const parsed = JSON.parse(detail.value?.graphJson || '{}')
-    return {
-      nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
-      edges: Array.isArray(parsed.edges) ? parsed.edges : []
-    }
-  } catch (err: unknown) {
-    logWarn('InstanceDetailDrawer', '解析流程实例图失败，已清空退回候选', err)
-    return { nodes: [], edges: [] }
-  }
-})
-
-const activeNodeRejectConfig = computed(() => {
-  const node = parsedGraph.value.nodes.find((n) => n.id === activeTask.value?.nodeId)
-  const cfg = node?.config || {}
-  const rawStrategy = String(cfg.rejectStrategy || 'USER_SELECT').trim().toUpperCase()
-  const strategy: RejectStrategy =
-    rawStrategy === 'START' ||
-    rawStrategy === 'PREVIOUS' ||
-    rawStrategy === 'SPECIFIC' ||
-    rawStrategy === 'USER_SELECT'
-      ? rawStrategy
-      : 'USER_SELECT'
-  return {
-    strategy,
-    targetNodeId: typeof cfg.rejectTargetNodeId === 'string' ? cfg.rejectTargetNodeId : '',
-    selectableNodeIds: Array.isArray(cfg.rejectSelectableNodeIds)
-      ? (cfg.rejectSelectableNodeIds as string[]).filter(Boolean)
-      : []
-  }
-})
-
-const returnableNodes = computed<ReturnableNodeItem[]>(() => {
-  const { strategy, targetNodeId, selectableNodeIds } = activeNodeRejectConfig.value
-  const currentId = activeTask.value?.nodeId
-  const startNode = parsedGraph.value.nodes.find((n) => n.type === 'START')
-
-  if (strategy === 'START') {
-    return startNode
-      // 开始
-      ? [{ nodeId: startNode.id, nodeName: startNode.label || t('workflow.definitions.nodeLabels.START'), nodeType: 'START' }]
-      : []
-  }
-
-  if (!currentId) return []
-  const candidates = getReturnTargetIds(currentId, parsedGraph.value.nodes, parsedGraph.value.edges)
-  if (strategy === 'PREVIOUS') {
-    let prev: ReturnableNodeItem | null = null
-    for (const exec of detail.value?.executions || []) {
-      if (activeTask.value?.nodeExecutionId && exec.id === activeTask.value.nodeExecutionId) break
-      if (!candidates.has(exec.nodeId) || exec.status !== 'COMPLETED') continue
-      if (exec.nodeType === 'START' || exec.nodeType === 'APPROVAL') {
-        prev = { nodeId: exec.nodeId, nodeName: exec.nodeName, nodeType: exec.nodeType }
-      }
-    }
-    if (prev) return [prev]
-    return startNode
-      // 开始
-      ? [{ nodeId: startNode.id, nodeName: startNode.label || t('workflow.definitions.nodeLabels.START'), nodeType: 'START' }]
-      : []
-  }
-
-  if (strategy === 'SPECIFIC') {
-    const target = parsedGraph.value.nodes.find((n) => n.id === targetNodeId && candidates.has(n.id))
-    return target
-      ? [{ nodeId: target.id, nodeName: target.label || target.id, nodeType: target.type }]
-      : []
-  }
-
-  const allowed = selectableNodeIds.length > 0 ? new Set(selectableNodeIds) : null
-  const seen = new Set<string>()
-  const list: ReturnableNodeItem[] = []
-  for (const exec of detail.value?.executions || []) {
-    if (!candidates.has(exec.nodeId)) continue
-    if (exec.nodeType !== 'START' && exec.nodeType !== 'APPROVAL') continue
-    if (allowed && !allowed.has(exec.nodeId)) continue
-    if (!seen.has(exec.nodeId)) {
-      seen.add(exec.nodeId)
-      list.push({ nodeId: exec.nodeId, nodeName: exec.nodeName, nodeType: exec.nodeType })
-    }
-  }
-  return list
-})
+const parsedGraph = computed(() => parseInstanceGraph(detail.value?.graphJson))
+const activeNodeRejectConfig = computed(() =>
+  resolveNodeRejectConfig(parsedGraph.value, activeTask.value?.nodeId)
+)
+const returnableNodes = computed(() =>
+  resolveReturnableNodes({
+    graph: parsedGraph.value,
+    detail: detail.value,
+    activeTask: activeTask.value,
+    rejectConfig: activeNodeRejectConfig.value,
+    // 开始
+    defaultStartLabel: t('workflow.definitions.nodeLabels.START')
+  })
+)
 
 const isDetailMatched = computed(() => {
   if (!detail.value || !activeTask.value) return false
@@ -368,7 +299,6 @@ async function handleApprove() {
       ElMessage.warning(t('workflow.tasks.detail.fixEditableFormErrors'))
       return
     }
-    // 异步表单校验完成后再次核对当前任务与实例归属，防止切换抽屉后误提交
     if (
       submitSeq !== activeRequestSeq.value ||
       !visible.value ||
@@ -564,26 +494,7 @@ defineExpose({ open })
           :show-execution-json="props.showExecutionJson"
         />
 
-        <template v-if="detail.tasks.length > 0">
-          <!-- 人工审批记录 -->
-          <div class="section-title">{{ t('workflow.tasks.detail.approvalRecordsTitle') }}</div>
-          <div v-for="task in detail.tasks" :key="task.id" class="task-row">
-            <div class="task-row__main">
-              <strong>{{ task.nodeName }}</strong>
-              <!-- 审批人：{name} -->
-              <span>{{ t('workflow.tasks.detail.approver', { name: task.assigneeName }) }}</span>
-              <el-tag :type="getWorkflowStatusTagType(task.status)" size="small">
-                {{ getWorkflowStatusLabel(task.status) }}
-              </el-tag>
-              <span v-if="task.handledAt" class="task-row__time">
-                <!-- 处理时间：{time} -->
-                {{ t('workflow.tasks.detail.handledAt', { time: formatDateTime(task.handledAt) }) }}
-              </span>
-            </div>
-            <!-- 意见：{comment} -->
-            <div v-if="task.comment" class="task-row__comment">{{ t('workflow.tasks.detail.commentPrefix', { comment: task.comment }) }}</div>
-          </div>
-        </template>
+        <InstanceApprovalRecords :tasks="detail.tasks" />
 
         <template v-if="props.showExecutionJson && listenerLogs.length > 0">
           <!-- 业务监听执行记录 -->
@@ -698,33 +609,6 @@ defineExpose({ open })
   border-radius: 8px;
   padding: 16px 16px 2px;
   background: var(--cudx-bg-surface);
-}
-
-.task-row {
-  border: 1px solid var(--cudx-border-color);
-  border-radius: 8px;
-  padding: 10px 12px;
-  background: var(--cudx-bg-surface);
-}
-
-.task-row__main {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 13px;
-}
-
-.task-row__time {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--cudx-text-muted);
-}
-
-.task-row__comment {
-  margin-top: 6px;
-  font-size: 12.5px;
-  color: var(--cudx-text-secondary);
 }
 
 .drawer-footer-bar {
