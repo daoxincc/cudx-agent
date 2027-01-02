@@ -13,6 +13,7 @@ import com.cudx.cloud.common.api.R;
 import com.cudx.cloud.common.exception.BusinessException;
 import com.cudx.cloud.common.security.ControlledActionTokenSigner;
 import com.cudx.cloud.workflow.entity.WfControlledActionEntity;
+import com.cudx.cloud.workflow.enums.WorkflowErrorCode;
 import com.cudx.cloud.workflow.enums.WorkflowOutboxEventType;
 import com.cudx.cloud.workflow.enums.WorkflowOutboxStatus;
 import com.cudx.cloud.workflow.mapper.WfControlledActionMapper;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -31,8 +34,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -41,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,8 +61,8 @@ class ControlledActionG1AcceptanceTest {
     private IntegrationClient integrationClient;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final AtomicBoolean permissionAllowed = new AtomicBoolean(true);
-    private final AtomicReference<String> currentBizVersion = new AtomicReference<>("v1");
+    private final ControlledActionExecutionGuard.PreExecutionVerifier verifier =
+            mock(ControlledActionExecutionGuard.PreExecutionVerifier.class);
 
     private ControlledActionExecutionGuard guard;
     private UUID actionId;
@@ -79,19 +82,6 @@ class ControlledActionG1AcceptanceTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        permissionAllowed.set(true);
-        currentBizVersion.set("v1");
-        ControlledActionExecutionGuard.PreExecutionVerifier verifier = new ControlledActionExecutionGuard.PreExecutionVerifier() {
-            @Override
-            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
-                return permissionAllowed.get();
-            }
-
-            @Override
-            public String fetchCurrentBizObjectVersion(String tenantId, String actionCode, String bizObjectId) {
-                return currentBizVersion.get();
-            }
-        };
         guard = new ControlledActionExecutionGuard(actionMapper, integrationClient, objectMapper, verifier, SECRET);
 
         actionId = UUID.randomUUID();
@@ -100,6 +90,7 @@ class ControlledActionG1AcceptanceTest {
         approvedAction = new WfControlledActionEntity();
         approvedAction.setId(actionId);
         approvedAction.setTenantId("tenant-pilot");
+        approvedAction.setStarterId("starter-1");
         approvedAction.setActionCode("erp.order.modify");
         approvedAction.setActionVersion("v1");
         approvedAction.setEndpointCode("erp.order.modify");
@@ -141,21 +132,65 @@ class ControlledActionG1AcceptanceTest {
     @Test
     @DisplayName("G1: 审批后发起人权限被撤销 -> 403 阻断、标 PRECHECK_FAILED、零写入")
     void revokedPermission_blockedWithZeroWrite() {
-        permissionAllowed.set(false);
+        when(verifier.hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify")).thenReturn(false);
         when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
                 guard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
                         actionId, "starter-1", approvedParams, null)));
         assertEquals(403, ex.getCode());
+        assertEquals(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED.messageCode(), ex.getMessageCode());
+        verify(verifier).hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify");
+        verifyNoMoreInteractions(verifier);
         verify(actionMapper).update(any());
         verify(integrationClient, never()).invoke(any());
     }
 
+    /**
+     * 验证缺失或冒用身份时，在鉴权与外部写入前拒绝。
+     * @param tenant 动作租户
+     * @param starter 审批记录发起人
+     * @param requester 执行请求发起人
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "tenant-pilot,starter-1,impersonator-admin",
+            "tenant-pilot,starter-1,' starter-1 '",
+            "tenant-pilot,starter-1,STARTER-1",
+            "tenant-pilot,,starter-1",
+            "tenant-pilot,'   ','   '",
+            ",starter-1,starter-1",
+            "'   ',starter-1,starter-1",
+            "tenant-pilot,starter-1,",
+            "tenant-pilot,starter-1,'   '"
+    })
+    void invalidIdentity_blocksBeforeExternalCalls(String tenant, String starter, String requester) {
+        approvedAction.setTenantId(tenant);
+        approvedAction.setStarterId(starter);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                guard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
+                        actionId, requester, approvedParams, null)));
+        assertEquals(403, ex.getCode());
+        assertEquals(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED.messageCode(), ex.getMessageCode());
+        verify(actionMapper).update(any());
+        verifyNoInteractions(verifier, integrationClient);
+    }
+
+    /**
+     * 为进入版本复核阶段的用例配置用户和 Agent 的精确授权。
+     * @param version 当前对象版本
+     */
+    private void allowExecutionWithVersion(String version) {
+        when(verifier.hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify")).thenReturn(true);
+        when(verifier.isAgentAuthorizedForAction(approvedAction)).thenReturn(true);
+        when(verifier.fetchCurrentBizObjectVersion("tenant-pilot", "erp.order.modify", "SO-2026-001"))
+                .thenReturn(version);
+    }
     @Test
     @DisplayName("G1: 审批后业务对象版本变更（v1 -> v2）-> 409 阻断、标 PRECHECK_FAILED、零写入")
     void staleObjectVersion_blockedWithZeroWrite() {
-        currentBizVersion.set("v2");
+        allowExecutionWithVersion("v2");
         when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
@@ -170,6 +205,7 @@ class ControlledActionG1AcceptanceTest {
     @DisplayName("G1: 复核全部通过 -> 签发合法 HMAC 凭据、自动附带 expectedVersion 与 actionId")
     void allChecksPassed_signsValidHmacTokenAndPassesExpectedVersion() throws Exception {
         when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+        allowExecutionWithVersion("v1");
         IntegrationInvokeResponse mockResp = new IntegrationInvokeResponse(
                 UUID.randomUUID(), true, 200, IntegrationProtocol.REST, 12L, "{\"ok\":true}", Map.of("ok", true), "");
         when(integrationClient.invoke(any())).thenReturn(R.ok(mockResp));
@@ -177,6 +213,9 @@ class ControlledActionG1AcceptanceTest {
         IntegrationInvokeResponse result = guard.verifyAndInvoke(
                 new ControlledActionExecutionGuard.InvokeCommand(actionId, "starter-1", approvedParams, null));
         assertTrue(result.success());
+        verify(verifier).hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify");
+        verify(verifier).isAgentAuthorizedForAction(approvedAction);
+        verify(verifier).fetchCurrentBizObjectVersion("tenant-pilot", "erp.order.modify", "SO-2026-001");
 
         ArgumentCaptor<IntegrationInvokeRequest> reqCaptor = ArgumentCaptor.forClass(IntegrationInvokeRequest.class);
         verify(integrationClient).invoke(reqCaptor.capture());

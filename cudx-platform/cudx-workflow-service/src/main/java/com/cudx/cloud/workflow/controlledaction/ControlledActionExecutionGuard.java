@@ -177,8 +177,19 @@ public class ControlledActionExecutionGuard {
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_PARAMS_TAMPERED);
         }
 
-        // 防线 2：实时复核发起人执行权限，确保审批后权限未被撤销
-        if (!verifier.hasRequiredPermission(action.getTenantId(), command.requesterId(), action.getActionCode())) {
+        // 防线 2：先在任何外部调用之前严格校验动作持久化租户与发起人身份，再用持久化 starterId 实时复核执行权限
+        String tenantId = action.getTenantId();
+        String persistedStarterId = action.getStarterId();
+        String requesterId = command.requesterId();
+        if (tenantId == null || tenantId.isBlank()
+                || persistedStarterId == null || persistedStarterId.isBlank()
+                || requesterId == null || requesterId.isBlank()
+                || !persistedStarterId.equals(requesterId)) {
+            markPrecheckFailed(action.getId(), "受控动作发起人或租户身份缺失或不匹配");
+            // 发起人已不具备该受控动作的执行权限，已拒绝执行外部写入
+            throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED);
+        }
+        if (!verifier.hasRequiredPermission(tenantId, persistedStarterId, action.getActionCode())) {
             markPrecheckFailed(action.getId(), "发起人执行权限已被撤销");
             // 发起人已不具备该受控动作的执行权限，已拒绝执行外部写入
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED);
