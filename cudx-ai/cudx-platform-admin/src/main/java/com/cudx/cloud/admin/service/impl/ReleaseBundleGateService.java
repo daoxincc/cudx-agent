@@ -57,7 +57,7 @@ public class ReleaseBundleGateService {
     /** 服务端强制门禁最低有效评测用例数（防止单条简单用例蒙混过关） */
     public static final int MIN_GATE_CASES = 3;
     /** 当前发布门禁规则版本（升级门禁契约后，旧版本评测通过记录禁止用于激活或回退） */
-    public static final String CURRENT_GATE_RULE_VERSION = "v7-all-nodes-covered-managed-only-keyword-exempt";
+    public static final String CURRENT_GATE_RULE_VERSION = "v8-validated-node-and-case-ids";
 
     private final ReleaseBundleModelSnapshots modelSnapshots;
     private final ReleaseBundleEvaluationCases evaluationCases = new ReleaseBundleEvaluationCases();

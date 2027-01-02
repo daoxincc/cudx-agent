@@ -64,6 +64,7 @@ public enum PlatformAdminErrorCode implements ErrorCode {
     BUNDLE_WORKFLOW_FROZEN_REQUIRED(400, "admin.bundle.workflow_frozen_required", "候选发布包必须同时冻结 workflowDefinitionId 与有效 workflowVersion"),
     BUNDLE_MODEL_REQUIRED(400, "admin.bundle.model_required", "候选发布包必须指定 modelDefinitionId 以冻结不可变模型快照"),
     BUNDLE_EVAL_CASE_FIELDS_REQUIRED(400, "admin.bundle.eval_case_fields_required", "评测用例缺少输入内容或期望断言关键词（expectedKeyword），禁止空断言通过门禁"),
+    BUNDLE_EVAL_CASE_ID_INVALID(400, "admin.bundle.eval_case_id_invalid", "手工评测用例编号不能为空或重复"),
     BUNDLE_EVAL_MIN_CASES_REQUIRED(400, "admin.bundle.eval_min_cases_required", "评测门禁至少需要 {0} 条有效用例（当前仅 {1} 条），禁止单条简单用例通过门禁"),
     BUNDLE_WORKFLOW_CONTRACT_LOAD_FAILED(409, "admin.bundle.workflow_contract_load_failed", "无法加载候选包绑定工作流版本（{0} v{1}）的 AI 节点契约，按 fail-closed 阻断评测：{2}"),
     BUNDLE_WORKFLOW_CONTRACT_UNAVAILABLE(503, "admin.bundle.workflow_contract_unavailable", "查询工作流版本 AI 节点契约服务不可用，按 fail-closed 阻断评测：{0}"),

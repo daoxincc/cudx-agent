@@ -229,4 +229,35 @@ class ReleaseBundleEvaluationCasesTest {
             rejects(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_LOAD_FAILED, this::apply);
         }
     }
+
+    /** 重复提交同一编号不能凑足最低三条用例，也不能覆盖另一条断言。 */
+    @Test
+    void duplicateIdentifiersCannotPadSuite() {
+        var other = new EvalCaseInput(" g ", "different", "NO");
+        var cmd = new ExecuteEvalCommand(List.of(general.input(), other, new EvalCaseInput("b", "q", "OK")), 1);
+        var error = assertThrows(BusinessException.class, () -> cases.resolveEffectiveEvalCases("custom", cmd));
+        assertEquals("admin.bundle.eval_case_id_invalid", error.getMessageCode());
+    }
+
+    /**
+     * 手工用例编号缺失时返回业务错误，托管套件不能因后续追加用例触发空指针。
+     * @param id 缺失或空白的用例编号
+     */
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = " ")
+    void invalidCaseIdFailsBeforeMerging(String id) {
+        var cmd = new ExecuteEvalCommand(List.of(new EvalCaseInput(id, "q", "OK"), general.input()), 1);
+        var error = assertThrows(BusinessException.class, () -> cases.resolveEffectiveEvalCases("pilot_order_change", cmd));
+        assertEquals("admin.bundle.eval_case_id_invalid", error.getMessageCode());
+    }
+
+    /** 托管编号两端的空白不能产生额外计分项。 */
+    @Test
+    void trimsManagedIdentifiersBeforeMatching() {
+        var cmd = new ExecuteEvalCommand(List.of(new EvalCaseInput(" pilot-std-1 ", "q", "NO")), 1);
+        var result = cases.resolveEffectiveEvalCases("pilot_order_change", cmd);
+        assertEquals(3, result.size());
+        assertTrue(result.stream().allMatch(ResolvedEvalCase::managed));
+    }
 }

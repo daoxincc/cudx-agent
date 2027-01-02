@@ -62,27 +62,27 @@ final class ReleaseBundleEvaluationCases {
     List<ResolvedEvalCase> resolveEffectiveEvalCases(String pilotCode, ExecuteEvalCommand cmd) {
         List<EvalCaseInput> managed = pilotCode != null ? MANAGED_PILOT_SUITES.get(pilotCode.trim()) : null;
         List<EvalCaseInput> requested = (cmd != null && cmd.cases() != null) ? cmd.cases() : List.of();
+        List<ResolvedEvalCase> combined = new ArrayList<>();
+        Set<String> managedIds = new LinkedHashSet<>();
+        if (managed != null) {
+            for (EvalCaseInput standard : managed) {
+                managedIds.add(standard.caseId());
+                combined.add(new ResolvedEvalCase(standard, true));
+            }
+        }
+        Set<String> requestedIds = new LinkedHashSet<>();
         for (EvalCaseInput c : requested) {
             if (c == null || c.promptInput() == null || c.promptInput().isBlank()
                     || c.expectedKeyword() == null || c.expectedKeyword().isBlank()) {
                 // 评测用例缺少输入内容或期望断言关键词（expectedKeyword），禁止空断言通过门禁
                 throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_CASE_FIELDS_REQUIRED);
             }
-        }
-        List<ResolvedEvalCase> combined = new ArrayList<>();
-        if (managed != null && !managed.isEmpty()) {
-            for (EvalCaseInput m : managed) {
-                combined.add(new ResolvedEvalCase(m, true));
+            if (c.caseId() == null || c.caseId().isBlank() || !requestedIds.add(c.caseId().strip())) {
+                // 手工评测用例编号不能为空或重复
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_EVAL_CASE_ID_INVALID);
             }
-            // 若调用方额外提供了扩展用例，则追加执行并强制标记 managed=false（托管黄金用例不可被替换、删减或冒充）
-            for (EvalCaseInput extra : requested) {
-                boolean dup = combined.stream().anyMatch(m -> m.input().caseId().equals(extra.caseId()));
-                if (!dup) {
-                    combined.add(new ResolvedEvalCase(extra, false));
-                }
-            }
-        } else {
-            for (EvalCaseInput c : requested) {
+            // 同名托管用例只保留服务端原始断言，避免重复计分。
+            if (!managedIds.contains(c.caseId().strip())) {
                 combined.add(new ResolvedEvalCase(c, false));
             }
         }

@@ -731,17 +731,17 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
         assertEquals(9, spoofEval.getPassedCases());
         assertFalse(spoofEval.getPassed(), "带 :: 前缀的追加用例绝不能被误计为托管用例稀释真实托管失败");
 
-        // 6c. P1 回归：上一版 v3/v4 门禁通过记录在升级到 v5 后均禁止用于激活与回退
+        // 6c. P1 回归：升级到 v8 后只允许使用通过节点与用例编号校验的新记录
         jdbcTemplate.update(
                 "UPDATE platform_admin.eval_run SET passed = TRUE, detail_json = ?::jsonb WHERE id = ?",
-                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v6-universal-frozen-agent-required-node-eval\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
+                "[{\"evalSource\":\"SERVER_EXECUTED\",\"gateRuleVersion\":\"v7-all-nodes-covered-managed-only-keyword-exempt\",\"caseId\":\"pilot-std-1\",\"passed\":true}]",
                 spoofEval.getId());
-        assertEquals(409, assertThrows(BusinessException.class,
-                () -> spoofGuardGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getCode(),
-                "旧版 v4 门禁通过记录禁止用于激活");
-        assertEquals(409, assertThrows(BusinessException.class,
-                () -> spoofGuardGate.rollbackToBundle(TENANT, multiBundle.getId(), "admin")).getCode(),
-                "旧版 v4 门禁通过记录禁止用于回退");
+        assertEquals("admin.bundle.eval_gate_version_expired", assertThrows(BusinessException.class,
+                () -> spoofGuardGate.activateBundle(TENANT, multiBundle.getId(), false, "admin")).getMessageCode(),
+                "旧版 v7 门禁通过记录禁止用于激活");
+        assertEquals("admin.bundle.eval_gate_version_expired", assertThrows(BusinessException.class,
+                () -> spoofGuardGate.rollbackToBundle(TENANT, multiBundle.getId(), "admin")).getMessageCode(),
+                "旧版 v7 门禁通过记录禁止用于回退");
 
         // 6d. P0 回归：流程同时存在受控节点与仅配置正确 agentAppCode（未配 agentAppId）的普通 AI_AGENT 节点 ->
         // 后者必须被纳入评测；当它失败时整体门禁失败且禁止激活（走 Spring @Autowired 代理 Bean）！
@@ -994,6 +994,8 @@ class ReleaseBundleGateG3PostgresIntegrationTest extends PlatformAdminPostgresSu
     private ReleaseBundleGateService gateWith(ReleaseBundleGateService.EvalCaseExecutor executor) {
         var target = new ReleaseBundleGateService(definitionMapper, providerMapper, snapshotMapper,
                 bundleMapper, evalRunMapper, traceReceiptMapper, executor, MASTER_KEY);
+        // 无节点场景也显式模拟契约查询成功，专属节点场景由各测试覆盖该客户端。
+        target.setWorkflowInternalClient((definitionId, version, tenant) -> R.ok(List.of()));
         var proxy = (ReleaseBundleGateService) beanFactory.initializeBean(target, "g3Gate" + UUID.randomUUID());
         assertTrue(AopUtils.isAopProxy(proxy));
         return proxy;
