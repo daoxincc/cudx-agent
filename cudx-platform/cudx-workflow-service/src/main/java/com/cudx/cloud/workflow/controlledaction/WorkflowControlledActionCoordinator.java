@@ -359,6 +359,10 @@ public class WorkflowControlledActionCoordinator {
         WfControlledActionEntity action = lockInstanceAndActionForUpdate(actionId);
         ControlledActionStatus current = responseSupport.parseStatus(action.getStatus());
         ExternalResultQueryPort.QueryResult result = validateExternalResult(callbackResult);
+        // 只有主动查证才能消耗查证次数，重复或不完整的通知不能触发人工移交。
+        if (result.outcome() == ExternalResultQueryPort.Outcome.UNKNOWN) {
+            return current;
+        }
         // 转人工后只接受有明确结论的回调，旧受理通知和未知结果不能重启自动查证。
         boolean definitive = result.outcome() == ExternalResultQueryPort.Outcome.CONFIRMED_EFFECTIVE
                 || result.outcome() == ExternalResultQueryPort.Outcome.CONFIRMED_REJECTED;

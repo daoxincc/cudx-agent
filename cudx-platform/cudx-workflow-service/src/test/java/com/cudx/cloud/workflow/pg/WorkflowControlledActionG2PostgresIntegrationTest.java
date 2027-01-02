@@ -709,17 +709,29 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals(WorkflowInstanceStatus.COMPLETED.name(), instanceMapper.selectById(instId).getStatus());
     }
 
-    /** 缺少回执的查证和回调都不能回写，合法回执晚到后只生成一次回写事件。 */
-    @Test
-    void requireRealReceiptBeforeEnqueuingWriteback() throws Exception {
+    /**
+     * 建立回调顺序测试使用的流程实例与动作。
+     *
+     * @param initial 接收通知前的动作状态
+     * @return 受控动作标识
+     * @throws Exception 测试数据初始化失败
+     */
+    private UUID insertCallbackAction(ControlledActionStatus initial) throws Exception {
         UUID definition = insertPublishedSimpleFlow("""
                 {"nodes":[{"id":"start","type":"START"},{"id":"act1","type":"HTTP"}],
                  "edges":[{"source":"start","target":"act1"}]}
                 """);
         UUID instance = insertWaitingActionInstance(definition, "act1", false);
         UUID execution = insertNodeExecution(instance, "act1", "WAITING_ACTION");
-        UUID action = insertApprovedAction(instance, execution, Map.of("orderId", "SO-RECEIPT"));
-        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = 'ACCEPTED' WHERE id = ?", action);
+        UUID action = insertApprovedAction(instance, execution, Map.of("orderId", "SO-CALLBACK"));
+        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = ? WHERE id = ?", initial.name(), action);
+        return action;
+    }
+
+    /** 缺少回执的查证和回调都不能回写，合法回执晚到后只生成一次回写事件。 */
+    @Test
+    void requireRealReceiptBeforeEnqueuingWriteback() throws Exception {
+        UUID action = insertCallbackAction(ControlledActionStatus.ACCEPTED);
         WorkflowControlledActionCoordinator coordinator = new WorkflowControlledActionCoordinator(
                 actionMapper, outboxMapper, ledgerMapper, instanceMapper, versionMapper,
                 workflowEngine, mock(ControlledActionExecutionGuard.class),
@@ -728,27 +740,33 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         assertEquals(ControlledActionStatus.ACCEPTED, coordinator.recoverByExternalVerification(action, "worker"));
         assertEquals(ControlledActionStatus.ACCEPTED, tx.execute(status -> coordinator.handleExternalCallback(
                 action, ExternalResultQueryPort.QueryResult.confirmedEffective("  ", "空回执"))));
+        // 重复未知回调不代表主动查证，不能消耗查证次数。
+        for (int i = 0; i < WorkflowControlledActionCoordinator.MAX_VERIFY_UNKNOWN_ATTEMPTS; i++) {
+            assertEquals(ControlledActionStatus.ACCEPTED, tx.execute(status -> coordinator.handleExternalCallback(
+                    action, ExternalResultQueryPort.QueryResult.unknown("重复通知"))));
+        }
+        assertEquals(1, actionMapper.selectById(action).getAttemptCount());
+        assertEquals(ControlledActionStatus.ACCEPTED, coordinator.recoverByExternalVerification(action, "worker"));
         assertEquals(0L, outboxMapper.selectCount(null));
         assertEquals(ControlledActionStatus.RESULT_UNKNOWN, coordinator.recoverByExternalVerification(action, "worker"));
         ExternalResultQueryPort.QueryResult confirmed = ExternalResultQueryPort.QueryResult.confirmedEffective(
                 "ERP-REAL", "外部确认");
         assertEquals(ControlledActionStatus.CONFIRMED, tx.execute(status -> coordinator.handleExternalCallback(action, confirmed)));
         assertEquals(ControlledActionStatus.CONFIRMED, tx.execute(status -> coordinator.handleExternalCallback(action, confirmed)));
+        assertEquals("ERP-REAL", actionMapper.selectById(action).getExternalReceiptId());
         assertEquals(1L, outboxMapper.selectCount(null));
     }
 
-    /** 验证尚未发起外部执行的动作不接受提前回调，也不允许查证推进状态。 */
+    /**
+     * 验证尚未发起外部执行的动作不接受提前回调，也不允许查证推进状态。
+     *
+     * @param initial 未执行的动作状态
+     * @throws Exception 测试数据初始化失败
+     */
     @ParameterizedTest
     @EnumSource(value = ControlledActionStatus.class, names = {"PENDING_APPROVAL", "APPROVED"})
     void earlyExternalResultsCannotBypassExecution(ControlledActionStatus initial) throws Exception {
-        UUID definition = insertPublishedSimpleFlow("""
-                {"nodes":[{"id":"start","type":"START"},{"id":"act1","type":"HTTP"}],
-                 "edges":[{"source":"start","target":"act1"}]}
-                """);
-        UUID instance = insertWaitingActionInstance(definition, "act1", false);
-        UUID execution = insertNodeExecution(instance, "act1", "WAITING_ACTION");
-        UUID action = insertApprovedAction(instance, execution, Map.of("orderId", "SO-EARLY"));
-        jdbcTemplate.update("UPDATE workflow_center.wf_controlled_action SET status = ? WHERE id = ?", initial.name(), action);
+        UUID action = insertCallbackAction(initial);
         AtomicInteger queries = new AtomicInteger();
         ExternalResultQueryPort.QueryResult early = ExternalResultQueryPort.QueryResult.confirmedEffective(
                 "ERP-EARLY", "提前到达的结果");
