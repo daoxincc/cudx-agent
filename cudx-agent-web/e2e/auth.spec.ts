@@ -172,7 +172,7 @@ test.describe('认证与登录页 E2E', () => {
     await page.getByRole('button', { name: /admin \/ admin123/ }).click()
     await page.getByRole('button', { name: '登录' }).click()
 
-    await expect(page.getByText('安全验证')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '安全验证' })).toBeVisible()
     await expect(page.getByText('向右拖动滑块完成拼图')).toBeVisible()
   })
 })

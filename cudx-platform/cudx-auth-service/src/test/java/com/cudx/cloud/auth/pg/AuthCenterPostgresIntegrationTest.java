@@ -147,12 +147,18 @@ class AuthCenterPostgresIntegrationTest {
                     scopes                        VARCHAR(1000) NOT NULL,
                     access_token_ttl_seconds      INTEGER       NOT NULL DEFAULT 7200,
                     refresh_token_ttl_seconds     INTEGER       NOT NULL DEFAULT 43200,
+                    login_captcha_mode            VARCHAR(16)   NOT NULL DEFAULT 'ALWAYS',
+                    login_captcha_fail_threshold  INTEGER       NOT NULL DEFAULT 3,
                     require_proof_key             BOOLEAN       NOT NULL DEFAULT FALSE,
                     require_authorization_consent BOOLEAN       NOT NULL DEFAULT FALSE,
                     enabled                       BOOLEAN       NOT NULL DEFAULT TRUE,
                     created_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
                     updated_at                    TIMESTAMPTZ   NOT NULL DEFAULT NOW()
                 );
+
+                ALTER TABLE auth_center.oauth2_registered_client
+                    ADD COLUMN IF NOT EXISTS login_captcha_mode VARCHAR(16) NOT NULL DEFAULT 'ALWAYS',
+                    ADD COLUMN IF NOT EXISTS login_captcha_fail_threshold INTEGER NOT NULL DEFAULT 3;
 
                 CREATE UNIQUE INDEX IF NOT EXISTS uk_oauth2_registered_client_id
                     ON auth_center.oauth2_registered_client (client_id);
