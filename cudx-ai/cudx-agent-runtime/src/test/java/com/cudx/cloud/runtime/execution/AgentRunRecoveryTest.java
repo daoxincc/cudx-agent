@@ -8,6 +8,8 @@ import com.cudx.cloud.common.security.UserContext;
 import com.cudx.cloud.runtime.entity.AgentRunEntity;
 import com.cudx.cloud.runtime.entity.ChatMessageEntity;
 import com.cudx.cloud.runtime.enums.AgentRunStatus;
+import com.cudx.cloud.runtime.enums.RuntimeErrorCode;
+import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.runtime.mapper.AgentRunMapper;
 import com.cudx.cloud.runtime.mapper.ChatMessageMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -15,6 +17,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -250,5 +254,39 @@ class AgentRunRecoveryTest {
     private static UserContext user(String userId, String tenantId, boolean admin) {
         return new UserContext(userId, userId, tenantId, Set.of("USER"), Set.of(), admin,
                 null, null, DataScopeType.SELF, Set.of());
+    }
+
+    /**
+     * 连接状态变化不能让本机的第二个运行任务进入同一会话。
+     * @param initiallyOnline 首次占锁时共享存储是否可用
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void localExclusionSurvivesConnectivityChanges(boolean initiallyOnline) {
+        UUID session = UuidV7Util.nextId();
+        String key = AgentRunEventBufferSupport.sessionLockKey("tenant-a", session);
+        var online = new AtomicBoolean(initiallyOnline);
+        when(redisTemplate.opsForValue()).thenAnswer(invocation -> {
+            if (!online.get()) {
+                throw new IllegalStateException("连接中断");
+            }
+            return valueOps;
+        });
+        when(valueOps.setIfAbsent(eq(key), any(String.class), any(Duration.class)))
+                .thenReturn(true);
+        var coordinator = new AgentRunCoordinator(redisTemplate, null, null, objectMapper, false);
+        try {
+            coordinator.acquireSessionLock("tenant-a", session, "first");
+            online.set(!initiallyOnline);
+            var error = assertThrows(BusinessException.class,
+                    () -> coordinator.acquireSessionLock("tenant-a", session, "second"));
+            assertEquals(RuntimeErrorCode.SESSION_GENERATING_CONFLICT.messageCode(), error.getMessageCode());
+            verify(valueOps, never()).setIfAbsent(eq(key), eq("second"), any(Duration.class));
+            coordinator.releaseSessionLock("tenant-a", session, "first");
+            assertDoesNotThrow(() -> coordinator.acquireSessionLock("tenant-a", session, "next"));
+            coordinator.releaseSessionLock("tenant-a", session, "next");
+        } finally {
+            coordinator.shutdown();
+        }
     }
 }

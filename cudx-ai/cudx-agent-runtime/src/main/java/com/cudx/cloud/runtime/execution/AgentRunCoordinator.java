@@ -80,7 +80,7 @@ public class AgentRunCoordinator {
     /** 本机活跃运行态映射（支持多 SSE 订阅者与全阶段取消中断）。 */
     private final Map<String, LocalRunState> localRuns = new ConcurrentHashMap<>();
 
-    /** 无 Redis 降级时的本地会话锁。 */
+    /** 本机运行任务始终占用的会话锁，保证连接状态切换时仍然互斥。 */
     private final Map<String, String> localSessionLocks = new ConcurrentHashMap<>();
 
     /** 定时心跳与租约续期调度器。 */
@@ -207,26 +207,26 @@ public class AgentRunCoordinator {
             return;
         }
         String key = AgentRunEventBufferSupport.sessionLockKey(tenantId, sessionId);
-        if (redisTemplate != null) {
-            try {
-                // 优先通过 Redis SET NX EX 抢占分布式会话独占锁，避免多节点并发写入同一会话
-                Boolean locked = redisTemplate.opsForValue().setIfAbsent(key, runId, SESSION_LOCK_TTL);
-                if (!Boolean.TRUE.equals(locked)) {
-                    // 当前会话正在生成回复，请等待完成后再发送新消息
-                    throw BusinessException.of(RuntimeErrorCode.SESSION_GENERATING_CONFLICT);
-                }
-                return;
-            } catch (BusinessException ex) {
-                throw ex;
-            } catch (Exception ex) {
-                // Redis 异常时降级至本机内存锁，保证单实例内会话互斥不失效
-                log.warn("Redis 会话互斥锁不可用，降级为本地内存锁: sessionId={}, reason={}",
-                        sessionId, ex.getMessage());
-            }
-        }
-        // 本地互斥锁兜底：仅当无持有者或归属同一 runId 时放行
+        // 先占用本机槽位，避免连接中断或恢复时两套互斥机制各放行一次。
         String existing = localSessionLocks.putIfAbsent(key, runId);
-        if (existing != null && !existing.equals(runId)) {
+        if (existing != null) {
+            // 当前会话正在生成回复，请等待完成后再发送新消息
+            throw BusinessException.of(RuntimeErrorCode.SESSION_GENERATING_CONFLICT);
+        }
+        if (redisTemplate == null) {
+            return;
+        }
+        Boolean locked;
+        try {
+            locked = redisTemplate.opsForValue().setIfAbsent(key, runId, SESSION_LOCK_TTL);
+        } catch (Exception ex) {
+            // 共享存储异常时保留本机锁，仍按既有策略提供单实例服务。
+            log.warn("会话共享锁不可用，保留本机互斥锁: sessionId={}", sessionId, ex);
+            return;
+        }
+        if (!Boolean.TRUE.equals(locked)) {
+            // 远端已持锁，本次预占必须撤销，以便后续请求重试。
+            localSessionLocks.remove(key, runId);
             // 当前会话正在生成回复，请等待完成后再发送新消息
             throw BusinessException.of(RuntimeErrorCode.SESSION_GENERATING_CONFLICT);
         }
