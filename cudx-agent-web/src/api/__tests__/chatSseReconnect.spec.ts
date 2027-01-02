@@ -61,6 +61,35 @@ describe('streamChat SSE 续传与 resync_required 闭环（RUN-01）', () => {
     expect(received.map((r) => r.event)).toEqual(['ack', 'token', 'token', 'done'])
   })
 
+  it.each([
+    ['未收到运行标识', '', 1],
+    ['三次续传均提前结束', 'id: 1\nevent: ack\ndata: {"runId":"run-retry"}\n\n', 4]
+  ] as const)('%s时报告连接中断', async (_, ack, calls) => {
+    vi.useFakeTimers()
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(createSseStream([ack])))
+      .mockImplementation(async () => new Response(createSseStream([])))
+    const failure = expect(streamChat({ message: 'hi' }, vi.fn())).rejects.toMatchObject({ kind: 'NETWORK' })
+    await Promise.all([failure, vi.advanceTimersByTimeAsync(7000)])
+    expect(fetchMock).toHaveBeenCalledTimes(calls)
+  })
+
+  it('最后一次续传期间用户取消时不报告异常', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(createSseStream(['id: 1\nevent: ack\ndata: {"runId":"run-stop"}\n\n'])))
+      .mockResolvedValueOnce(new Response(createSseStream([])))
+      .mockResolvedValueOnce(new Response(createSseStream([])))
+      .mockImplementationOnce(async () => {
+        controller.abort()
+        throw new DOMException('取消', 'AbortError')
+      })
+    const result = expect(streamChat({ message: 'hi' }, vi.fn(), controller.signal)).resolves.toBeUndefined()
+    await Promise.all([result, vi.advanceTimersByTimeAsync(7000)])
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
   it('收到 resync_required 时应立即标记终态并停止重连循环', async () => {
     vi.useFakeTimers()
     const fetchMock = vi

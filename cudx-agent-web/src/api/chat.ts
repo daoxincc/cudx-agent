@@ -1,3 +1,4 @@
+import { i18n } from '@/locales'
 import { ApiError, buildAuthHeaders, executeFetch, handleApiError, request, throwHttpError } from '@/utils/http'
 
 export interface ChatSession {
@@ -112,6 +113,12 @@ async function consumeSseResponse(
   }
 }
 
+/** 未收到终态就断开且无法继续续传时，向调用方报告连接异常。 */
+function interruptedStreamError(url: string) {
+  // 网络连接异常，请检查网络或服务状态
+  return new ApiError(i18n.global.t('common.httpError.network'), 0, 0, 'NETWORK', undefined, url)
+}
+
 export async function streamChat(
   payload: ChatStreamPayload,
   onEvent: (event: string, data: any) => void,
@@ -153,10 +160,7 @@ export async function streamChat(
     return
   }
   if (!state.runId) {
-    if (streamErr) {
-      throw streamErr
-    }
-    return
+    throw streamErr ?? interruptedStreamError(url)
   }
 
   let lastError: unknown = streamErr
@@ -192,7 +196,6 @@ export async function streamChat(
       lastError = retryErr
     }
   }
-  if (lastError) {
-    throw lastError
-  }
+  if (signal?.aborted) return
+  throw lastError ?? interruptedStreamError(url)
 }
