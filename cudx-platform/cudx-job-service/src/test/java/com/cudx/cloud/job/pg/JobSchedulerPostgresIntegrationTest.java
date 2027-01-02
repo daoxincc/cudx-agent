@@ -441,6 +441,19 @@ class JobSchedulerPostgresIntegrationTest {
         assertEquals(TEST_TENANT + "_other", logMapper.selectById(other).getTenantId());
     }
 
+    /** 截止时间早于数据库能存储的最早时间时，保留全部历史日志。 */
+    @Test
+    @Transactional(rollbackFor = Exception.class)
+    void extremeRetentionPreservesHistory() {
+        UUID jobId = insertJob("long_retention", JobStatusConstants.STATUS_RUNNING, OffsetDateTime.now().plusHours(1));
+        UUID execution = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.RUNNING);
+        UUID old = insertOldLog(jobId, TEST_TENANT, JobHandleStatus.SUCCESS);
+        assertEquals(0, logs.cleanForExecution(execution, Integer.MAX_VALUE));
+        assertEquals(TEST_TENANT, logMapper.selectById(old).getTenantId());
+        assertEquals(1, logs.cleanForExecution(execution, 1));
+        assertNull(logMapper.selectById(old));
+    }
+
     @Test
     @DisplayName("编辑未提交启停字段时保留运行状态，提交后唤醒并清空旧服务名")
     void editPreservesRunningStatusAndClearsBeanService() {
