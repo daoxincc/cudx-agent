@@ -1,5 +1,6 @@
 package com.cudx.cloud.retrieval.pg;
 
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.common.util.UuidV7Util;
 import com.cudx.cloud.retrieval.entity.KnowledgeBaseEntity;
 import com.cudx.cloud.retrieval.mapper.DocumentChunkMapper;
@@ -10,10 +11,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
@@ -24,10 +28,16 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.awaitility.Awaitility.await;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -71,6 +81,9 @@ class RetrievalPostgresIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     static boolean isDatabaseAvailable() {
         if (!EXTERNAL_URL.isBlank()) {
@@ -278,6 +291,54 @@ class RetrievalPostgresIntegrationTest {
         var current = new KnowledgeBaseMapper.EmbeddingSnapshot(model, 768);
         assertEquals(1, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, current, 1024));
         assertEquals(1024, knowledgeBaseMapper.selectById(kbId).getEmbeddingDim());
+    }
+
+    /**
+     * 在两个独立连接上制造真实行锁等待，验证解锁后按最新已提交配置判定回填资格。
+     *
+     * @param changeModel 首个事务是否切换模型
+     * @param rollback 首个事务是否回滚
+     * @throws Exception 等待并发写入失败时抛出
+     */
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void concurrentBackfillRechecksConfigurationAfterLock(boolean changeModel, boolean rollback) throws Exception {
+        UUID kbId = insertKb(TENANT_A, "并发回填", "{}", "{}");
+        UUID newModel = UuidV7Util.nextId();
+        var snapshot = new KnowledgeBaseMapper.EmbeddingSnapshot(null, null);
+        var waiterPid = new CompletableFuture<Integer>();
+        try (var executor = UserContextHolder.wrapExecutor(Executors.newVirtualThreadPerTaskExecutor())) {
+            var pending = transactionTemplate.execute(first -> {
+                if (changeModel) {
+                    assertEquals(1, jdbcTemplate.update(
+                            "UPDATE retrieval.knowledge_base SET embedding_model_id = ? WHERE id = ?", newModel, kbId));
+                } else {
+                    assertEquals(1, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, snapshot, 768));
+                }
+
+                var update = executor.submit(() -> transactionTemplate.execute(second -> {
+                    jdbcTemplate.execute("SET LOCAL lock_timeout = '15s'");
+                    waiterPid.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, snapshot, 512);
+                }));
+                // 直接确认第二个连接被当前事务阻塞，避免以线程启动顺序推断锁竞争。
+                await().pollInSameThread().atMost(Duration.ofSeconds(8)).until(() ->
+                        waiterPid.isDone() && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))", Boolean.class, waiterPid.join())));
+                if (rollback) {
+                    first.setRollbackOnly();
+                }
+                return update;
+            });
+            assertEquals(rollback ? 1 : 0, pending.get(10, TimeUnit.SECONDS));
+        }
+        KnowledgeBaseEntity stored = knowledgeBaseMapper.selectById(kbId);
+        assertEquals(changeModel && !rollback ? newModel : null, stored.getEmbeddingModelId());
+        if (changeModel && !rollback) {
+            assertNull(stored.getEmbeddingDim());
+        } else {
+            assertEquals(rollback ? 512 : 768, stored.getEmbeddingDim());
+        }
     }
 
     private UUID insertKb(String tenantId, String name, String ingestionConfig, String retrievalConfig) {
