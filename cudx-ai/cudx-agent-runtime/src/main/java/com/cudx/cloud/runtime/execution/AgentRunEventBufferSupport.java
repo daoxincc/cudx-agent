@@ -1,5 +1,6 @@
 package com.cudx.cloud.runtime.execution;
 
+import com.cudx.cloud.common.security.UserContextHolder;
 import com.cudx.cloud.runtime.entity.AgentRunEntity;
 import com.cudx.cloud.runtime.enums.AgentRunStatus;
 import com.cudx.cloud.runtime.enums.AgentSseEventType;
@@ -140,6 +141,23 @@ final class AgentRunEventBufferSupport {
     }
 
     /**
+     * 整批校验待发送的事件，避免将有缺口的输出作为完整结果交给客户端。
+     *
+     * @param cursor 已接收的序号
+     * @param events 待补发的有序事件
+     * @return 是否需要重新加载快照
+     */
+    private boolean hasSequenceGap(long cursor, List<AgentRunCoordinator.BufferedSseEvent> events) {
+        for (AgentRunCoordinator.BufferedSseEvent event : events) {
+            if (event.seq() <= 0 || event.seq() - 1 != cursor) {
+                return true;
+            }
+            cursor = event.seq();
+        }
+        return false;
+    }
+
+    /**
      * 跨实例或已结束态重连回放：校验保留窗口、补发历史缓冲并在远端仍运行时转入远程追流。
      *
      * @param runId          运行 ID
@@ -148,17 +166,14 @@ final class AgentRunEventBufferSupport {
      * @param emitter        SSE 发射器
      */
     void replayOrFollowRemote(String runId, long lastEventId, boolean isStillRunning, SseEmitter emitter) {
-        List<AgentRunCoordinator.BufferedSseEvent> allBuffered = readAllBufferedEvents(runId);
-        if (lastEventId > 0 && !allBuffered.isEmpty() && allBuffered.get(0).seq() > lastEventId + 1) {
+        List<AgentRunCoordinator.BufferedSseEvent> allBuffered = readEventsAfter(runId, lastEventId);
+        if (hasSequenceGap(lastEventId, allBuffered)) {
             sendResyncRequiredAndComplete(emitter, runId);
             return;
         }
         boolean sawTerminalEvent = false;
         long cursorSeq = lastEventId;
         for (AgentRunCoordinator.BufferedSseEvent ev : allBuffered) {
-            if (ev.seq() <= lastEventId) {
-                continue;
-            }
             try {
                 emitter.send(SseEmitter.event().id(String.valueOf(ev.seq())).name(ev.event()).data(ev.data()));
                 cursorSeq = Math.max(cursorSeq, ev.seq());
@@ -166,6 +181,7 @@ final class AgentRunEventBufferSupport {
                     sawTerminalEvent = true;
                 }
             } catch (IOException ex) {
+                log.debug("发送回放事件失败，运行标识为 {}", runId, ex);
                 return;
             }
         }
@@ -198,8 +214,8 @@ final class AgentRunEventBufferSupport {
         }
         try {
             emitter.complete();
-        } catch (Exception ignored) {
-            // 客户端可能已先断开
+        } catch (Exception ex) {
+            log.debug("关闭事件连接失败，运行标识为 {}", runId, ex);
         }
     }
 
@@ -230,11 +246,15 @@ final class AgentRunEventBufferSupport {
         });
         emitter.onError(ex -> closed.set(true));
 
-        Thread.ofVirtual().name("agent-sse-remote-follow-").start(() -> {
+        Thread.ofVirtual().name("agent-sse-remote-follow-").start(UserContextHolder.wrap(() -> {
             long cursor = startSeq;
             long deadlineMs = System.currentTimeMillis() + SSE_TIMEOUT_MS;
             while (!closed.get() && System.currentTimeMillis() < deadlineMs) {
                 List<AgentRunCoordinator.BufferedSseEvent> batch = readEventsAfter(runId, cursor);
+                if (hasSequenceGap(cursor, batch)) {
+                    sendResyncRequiredAndComplete(emitter, runId);
+                    return;
+                }
                 boolean terminal = false;
                 for (AgentRunCoordinator.BufferedSseEvent ev : batch) {
                     if (closed.get()) {
@@ -247,6 +267,7 @@ final class AgentRunEventBufferSupport {
                             terminal = true;
                         }
                     } catch (Exception ex) {
+                        log.debug("发送回放事件失败，运行标识为 {}", runId, ex);
                         closed.set(true);
                         return;
                     }
@@ -255,8 +276,8 @@ final class AgentRunEventBufferSupport {
                     closed.set(true);
                     try {
                         emitter.complete();
-                    } catch (Exception ignored) {
-                        // 客户端可能已先断开
+                    } catch (Exception ex) {
+                        log.debug("关闭事件连接失败，运行标识为 {}", runId, ex);
                     }
                     return;
                 }
@@ -266,6 +287,10 @@ final class AgentRunEventBufferSupport {
                         // 终态前再补拉一次防止最后一条事件在状态更新前刚写入缓冲
                         boolean sawTailTerminal = false;
                         List<AgentRunCoordinator.BufferedSseEvent> tail = readEventsAfter(runId, cursor);
+                        if (hasSequenceGap(cursor, tail)) {
+                            sendResyncRequiredAndComplete(emitter, runId);
+                            return;
+                        }
                         for (AgentRunCoordinator.BufferedSseEvent ev : tail) {
                             if (closed.get()) {
                                 return;
@@ -280,6 +305,7 @@ final class AgentRunEventBufferSupport {
                                     sawTailTerminal = true;
                                 }
                             } catch (Exception ex) {
+                                log.debug("发送回放事件失败，运行标识为 {}", runId, ex);
                                 closed.set(true);
                                 return;
                             }
@@ -291,8 +317,8 @@ final class AgentRunEventBufferSupport {
                         } else {
                             try {
                                 emitter.complete();
-                            } catch (Exception ignored) {
-                                // 客户端可能已先断开
+                            } catch (Exception ex) {
+                                log.debug("关闭事件连接失败，运行标识为 {}", runId, ex);
                             }
                         }
                         return;
@@ -309,11 +335,11 @@ final class AgentRunEventBufferSupport {
             if (closed.compareAndSet(false, true)) {
                 try {
                     emitter.complete();
-                } catch (Exception ignored) {
-                    // 客户端可能已先断开
+                } catch (Exception ex) {
+                    log.debug("关闭事件连接失败，运行标识为 {}", runId, ex);
                 }
             }
-        });
+        }));
     }
 
     /**

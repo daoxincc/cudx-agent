@@ -9,6 +9,9 @@ import com.cudx.cloud.runtime.mapper.AgentRunMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.ListOperations;
@@ -32,6 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -50,6 +55,35 @@ class SseDisconnectAndReconnectTest {
 
     @Mock
     private AgentRunMapper agentRunMapper;
+
+    /**
+     * 验证初次回放、后续轮询和结束前补拉都能识别序号缺口。
+     *
+     * @param emptyReads 返回事件前连续的空读取次数，负数表示批次内部缺失
+     * @param cursor 客户端最后收到的事件序号
+     * @param expected 预期收到的事件名称
+     */
+    @ParameterizedTest
+    @CsvSource({"-1,0,resync_required", "0,0,resync_required", "0,1,done", "1,0,resync_required", "2,0,resync_required"})
+    void replayChecksNextSequence(int emptyReads, long cursor, String expected) throws IOException {
+        String done = objectMapper.writeValueAsString(new AgentRunCoordinator.BufferedSseEvent(2L, "done", Map.of()));
+        List<String> batch = emptyReads < 0 ? List.of(
+                objectMapper.writeValueAsString(new AgentRunCoordinator.BufferedSseEvent(1L, "ack", Map.of())),
+                objectMapper.writeValueAsString(new AgentRunCoordinator.BufferedSseEvent(3L, "done", Map.of())))
+                : List.of(done);
+        AtomicInteger reads = new AtomicInteger();
+        when(redisTemplate.opsForList()).thenReturn(listOps);
+        when(listOps.range("cudx:runtime:run-events:gap", 0, -1))
+                .thenAnswer(call -> reads.getAndIncrement() < emptyReads ? List.of() : batch);
+        SseEmitter emitter = mock(SseEmitter.class);
+        new AgentRunEventBufferSupport(redisTemplate, agentRunMapper, objectMapper)
+                .replayOrFollowRemote("gap", cursor, emptyReads > 0, emitter);
+        verify(emitter, timeout(3000)).complete();
+        ArgumentCaptor<SseEmitter.SseEventBuilder> sent = ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+        verify(emitter).send(sent.capture());
+        assertTrue(sent.getValue().build().stream()
+                .anyMatch(item -> item.getData().toString().contains("event:" + expected + "\n")));
+    }
 
     /** 验证本机结束后仍按租户与用户校验回放权限。 */
     @Test

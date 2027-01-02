@@ -512,9 +512,9 @@ public class AgentRunCoordinator {
             OrderedEmitterRelay relay = null;
             boolean outOfRetention = false;
             synchronized (local.eventLock) {
-                // 若缓冲窗口最旧事件序号已越过 lastEventId + 1，说明中间事件已被淘汰，需通知前端全量重同步
-                if (lastEventId > 0 && !local.orderedLocalBuffer.isEmpty()
-                        && local.orderedLocalBuffer.get(0).seq() > lastEventId + 1) {
+                // 从零开始回放也可能遇到窗口淘汰，超前游标同样无法续接。
+                if (lastEventId > local.eventSeq.get() || (!local.orderedLocalBuffer.isEmpty()
+                        && local.orderedLocalBuffer.get(0).seq() - 1 > lastEventId)) {
                     outOfRetention = true;
                 } else {
                     List<BufferedSseEvent> snapshot = new ArrayList<>();
