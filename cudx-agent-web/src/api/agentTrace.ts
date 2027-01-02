@@ -143,6 +143,7 @@ export interface TraceRunQueryParams {
   keyword?: string
 }
 
+/** 多条件分页查询 Agent 运行轨迹列表 */
 export function pageTraceRuns(params: TraceRunQueryParams) {
   return request<PageResult<TraceRunSummary>>('/api/v1/traces/runs', {
     method: 'GET',
@@ -150,12 +151,14 @@ export function pageTraceRuns(params: TraceRunQueryParams) {
   })
 }
 
+/** 获取单次运行轨迹详情及层级化 Span 瀑布树 */
 export function fetchTraceRunDetail(runId: string) {
   return request<TraceRunDetail>(`/api/v1/traces/runs/${encodeURIComponent(runId)}`, {
     method: 'GET'
   })
 }
 
+/** 查询指定时间窗口内的运行监控大盘核心指标与趋势序列 */
 export function fetchTraceMetrics(params: { hours?: number; agentCode?: string }) {
   return request<TraceMetricsOverview>('/api/v1/traces/metrics', {
     method: 'GET',
@@ -163,6 +166,7 @@ export function fetchTraceMetrics(params: { hours?: number; agentCode?: string }
   })
 }
 
+/** 将单次运行轨迹一键转化为标准 Eval 评测用例（含 JSONL 行） */
 export function exportTraceEvalCase(runId: string) {
   return request<TraceEvalCaseExport>(`/api/v1/traces/runs/${encodeURIComponent(runId)}/export-eval-case`, {
     method: 'POST'

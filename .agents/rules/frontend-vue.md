@@ -48,7 +48,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 
 ## 4. 权限、接口异常与文案红线
 - **按钮级权限**：所有新增、编辑、删除、授权、导出、执行、重试、归档等操作按钮必须用 `<AuthPermission code="...">` 包裹，严禁按角色名硬编码显隐。
-- **统一请求与错误处理**：所有请求（JSON / 上传 / 下载 / SSE）必须走 `src/utils/http.ts`（及对应 `src/api/*`）；业务 `catch` 兜底提示统一调用 `showApiError(err, '操作失败')`，禁止重复弹窗；需要内联展示错误时传 `silent: true`。
+- **统一请求与错误处理**：所有请求（JSON / 上传 / 下载 / SSE）必须走 `src/utils/http.ts`（及对应 `src/api/*`）；`src/api/*` 中**每个接口定义方法都必须编写与后端 Controller 接口说明一致的中文 JSDoc 注释（`/** ... */`）**；业务 `catch` 兜底提示统一调用 `showApiError(err, '操作失败')`，禁止重复弹窗；需要内联展示错误时传 `silent: true`。
 - **严禁空 `catch` 或无日志静默吞异常**：
   - 用户主动操作（如 `ElMessageBox.confirm` / `prompt` 后的写接口）必须通过 `isUserCancelError(err)` 区分用户取消与真实异常，真实异常必须提示或记录；
   - 辅助请求、路由初始化、Token 刷新、JSON/SSE 解析、本地存储等可降级场景，**严禁**裸 `catch {}` 或 `.catch(() => [])`，必须使用 `src/utils/errorLog.ts` 提供的 `logWarn` / `logError` / `withFallback` 输出带模块标签的控制台日志（仅表单 `validate().catch(() => false)` 与纯文本/JSON 格式探测等预期控制流除外）。

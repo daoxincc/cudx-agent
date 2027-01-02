@@ -202,6 +202,7 @@ function buildQuery(params: Record<string, unknown>): string {
 }
 
 export const ragEvalApi = {
+  /** 分页查询评测集列表 */
   pageDatasets(params: { kbId?: string; keyword?: string; pageNum?: number; pageSize?: number; page?: number; size?: number }) {
     const query = buildQuery({
       kbId: params.kbId,
@@ -212,6 +213,7 @@ export const ragEvalApi = {
     return request<PageResult<RagEvalDataset>>(`/api/v1/rag/eval/datasets${query}`)
   },
 
+  /** 新建评测集 */
   createDataset(payload: { kbId: string; name: string; description?: string }) {
     return request<RagEvalDataset>('/api/v1/rag/eval/datasets', {
       method: 'POST',
@@ -219,10 +221,12 @@ export const ragEvalApi = {
     })
   },
 
+  /** 删除评测集 */
   deleteDataset(datasetId: string) {
     return request<void>(`/api/v1/rag/eval/datasets/${datasetId}`, { method: 'DELETE' })
   },
 
+  /** 分页查询评测集 Query 条目 */
   pageQueries(datasetId: string, params: { keyword?: string; ood?: boolean; pageNum?: number; pageSize?: number }) {
     const query = buildQuery({
       keyword: params.keyword,
@@ -233,6 +237,7 @@ export const ragEvalApi = {
     return request<PageResult<RagEvalQueryItem>>(`/api/v1/rag/eval/datasets/${datasetId}/queries${query}`)
   },
 
+  /** 批量导入评测 Query 条目 */
   importQueries(datasetId: string, payload: { replaceExisting?: boolean; items: ImportQueryPayload[] }) {
     return request<{ datasetId: string; importedCount: number; queryCount: number; oodCount: number }>(
       `/api/v1/rag/eval/datasets/${datasetId}/queries/import`,
@@ -243,10 +248,12 @@ export const ragEvalApi = {
     )
   },
 
+  /** 删除单条评测 Query 条目 */
   deleteQuery(datasetId: string, queryId: string) {
     return request<void>(`/api/v1/rag/eval/datasets/${datasetId}/queries/${queryId}`, { method: 'DELETE' })
   },
 
+  /** 分页查询评测实验运行批次 */
   pageRuns(params: { datasetId?: string; kbId?: string; status?: string; pageNum?: number; pageSize?: number }) {
     const query = buildQuery({
       datasetId: params.datasetId,
@@ -258,10 +265,12 @@ export const ragEvalApi = {
     return request<PageResult<RagEvalRun>>(`/api/v1/rag/eval/runs${query}`)
   },
 
+  /** 查询单次评测实验详情 */
   getRunDetail(runId: string) {
     return request<RagEvalRun>(`/api/v1/rag/eval/runs/${runId}`)
   },
 
+  /** 发起异步评测实验 */
   startRun(payload: StartEvalRunPayload) {
     return request<RagEvalRun>('/api/v1/rag/eval/runs', {
       method: 'POST',
@@ -269,14 +278,17 @@ export const ragEvalApi = {
     })
   },
 
+  /** 取消正在运行的评测实验 */
   cancelRun(runId: string) {
     return request<RagEvalRun>(`/api/v1/rag/eval/runs/${runId}/cancel`, { method: 'POST' })
   },
 
+  /** 删除单次评测实验 */
   deleteRun(runId: string) {
     return request<void>(`/api/v1/rag/eval/runs/${runId}`, { method: 'DELETE' })
   },
 
+  /** 分页查询单次实验的 Query 评测与归因明细 */
   pageResults(
     runId: string,
     params: { errorType?: string; ood?: boolean; reviewed?: boolean; keyword?: string; pageNum?: number; pageSize?: number }
@@ -292,10 +304,12 @@ export const ragEvalApi = {
     return request<PageResult<RagEvalResultSummary>>(`/api/v1/rag/eval/runs/${runId}/results${query}`)
   },
 
+  /** 获取单条 Query 的完整归因详情与 Top-20 候选打分 */
   getResultDetail(resultId: string) {
     return request<RagEvalResultDetail>(`/api/v1/rag/eval/results/${resultId}`)
   },
 
+  /** 提交人工复核归因与 Top-20 候选改标并实时重算指标 */
   reviewResult(resultId: string, payload: ReviewEvalResultPayload) {
     return request<RagEvalResultDetail>(`/api/v1/rag/eval/results/${resultId}/review`, {
       method: 'PUT',
@@ -303,11 +317,13 @@ export const ragEvalApi = {
     })
   },
 
+  /** 对比两次评测实验的指标与 Query 级差异（A/B Diff） */
   diffRuns(baseRunId: string, targetRunId: string) {
     const query = buildQuery({ baseRunId, targetRunId })
     return request<EvalDiffResponse>(`/api/v1/rag/eval/runs/diff${query}`)
   },
 
+  /** 导出指定评测实验的完整错误分析 JSONL 文件 */
   exportRunJsonl(runId: string) {
     return fetchFileBlob(`/api/v1/rag/eval/runs/${runId}/export`)
   }

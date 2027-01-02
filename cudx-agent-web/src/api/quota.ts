@@ -100,8 +100,10 @@ export interface MyQuotaOverview {
 }
 
 export const quotaApi = {
+  /** 查询当前登录用户生效的个人对话额度与当日/当月已用量 */
   getMyQuota: () => request<MyQuotaOverview>('/api/v1/quotas/my'),
 
+  /** 分页查询 Token 配额规则列表 */
   pagePolicies: (params: {
     scopeType?: QuotaScopeType | ''
     keyword?: string
@@ -118,27 +120,32 @@ export const quotaApi = {
     return request<PageResult<TokenQuotaPolicy>>(`/api/v1/quotas/policies?${q.toString()}`)
   },
 
+  /** 新增 Token 配额规则 */
   createPolicy: (body: TokenQuotaPolicySavePayload) =>
     request<TokenQuotaPolicy>('/api/v1/quotas/policies', {
       method: 'POST',
       body: JSON.stringify(body)
     }),
 
+  /** 编辑既有 Token 配额规则 */
   updatePolicy: (id: string, body: TokenQuotaPolicySavePayload) =>
     request<TokenQuotaPolicy>(`/api/v1/quotas/policies/${id}`, {
       method: 'PUT',
       body: JSON.stringify(body)
     }),
 
+  /** 切换配额规则启停状态 */
   togglePolicyStatus: (id: string, status: 'ACTIVE' | 'DISABLED') =>
     request<void>(`/api/v1/quotas/policies/${id}/status`, {
       method: 'PUT',
       body: JSON.stringify({ status })
     }),
 
+  /** 删除配额规则 */
   deletePolicy: (id: string) =>
     request<void>(`/api/v1/quotas/policies/${id}`, { method: 'DELETE' }),
 
+  /** 分页查询日/月周期用量汇总账本 */
   pageLedger: (params: {
     usageScene?: AiUsageScene | ''
     periodType?: 'DAILY' | 'MONTHLY'
@@ -157,6 +164,7 @@ export const quotaApi = {
     return request<PageResult<TokenUsageLedgerItem>>(`/api/v1/quotas/ledger?${q.toString()}`)
   },
 
+  /** 分页查询逐笔 Token 消耗明细流水（含筛选汇总统计） */
   pageLogs: (params: {
     usageScene?: AiUsageScene | ''
     costOrgId?: string

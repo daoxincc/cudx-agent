@@ -67,6 +67,7 @@ export interface OAuth2StandardTokenResponse {
 }
 
 export const authApi = {
+  /** 校验账号密码并签发标准 RS256 OAuth2 双令牌与用户画像 */
   login: (username: string, password: string) =>
     request<LoginResult>('/api/v1/auth/login', {
       method: 'POST',
@@ -75,6 +76,7 @@ export const authApi = {
       silent: true,
       skipAuthRedirect: true
     }),
+  /** 主动退出登录并立即撤销当前活跃会话与刷新令牌 */
   logout: (refreshToken?: string | null) =>
     request<void>('/api/v1/auth/logout', {
       method: 'POST',
@@ -82,12 +84,15 @@ export const authApi = {
       silent: true,
       skipAuthRedirect: true
     }),
+  /** 获取当前登录用户信息（基于当前激活组织的最新角色、功能权限、技能与动态菜单树） */
   getCurrentUser: () => request<UserProfile>('/api/v1/auth/me'),
+  /** 切换当前登录用户的激活组织身份，撤销旧会话并换签新 RS256 双令牌与目标组织完整画像 */
   switchOrg: (targetOrgId: string, refreshToken?: string | null) =>
     request<LoginResult>('/api/v1/auth/switch-org', {
       method: 'POST',
       body: JSON.stringify({ targetOrgId, refreshToken: refreshToken || undefined })
     }),
+  /** 修改当前登录用户的密码 */
   changePassword: (oldPassword: string, newPassword: string) =>
     request<void>('/api/v1/auth/password', {
       method: 'POST',

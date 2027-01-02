@@ -101,7 +101,7 @@ async function computeFileSha256(file: File): Promise<string | undefined> {
 }
 
 export const fileApi = {
-  /** 分页检索当前租户下的文件列表 */
+  /** 分页查询当前租户下的文件列表 */
   listFiles(params?: FileListParams) {
     const qs = new URLSearchParams()
     if (params?.keyword?.trim()) qs.set('keyword', params.keyword.trim())
@@ -113,7 +113,7 @@ export const fileApi = {
     return request<PageResult<FileObjectItem>>(`/api/v1/files${query ? `?${query}` : ''}`)
   },
 
-  /** 服务端中转上传文件至对象存储 */
+  /** 服务端中转上传文件至对象存储（适用于中小文件、头像、业务表单附件） */
   uploadFile(file: File, options?: FileUploadOptions) {
     const form = new FormData()
     form.append('file', file)
@@ -123,7 +123,7 @@ export const fileApi = {
     return uploadFormData<FileObjectItem>('/api/v1/files/upload', form)
   },
 
-  /** 申请对象存储预签名 PUT 直传地址 */
+  /** 申请对象存储预签名 PUT 直传地址（适用于大文件直传，支持同租户 SHA-256 秒传） */
   createPresignedUpload(payload: PresignUploadPayload) {
     return request<PresignUploadResult>('/api/v1/files/presign/upload', {
       method: 'POST',
@@ -131,7 +131,7 @@ export const fileApi = {
     })
   },
 
-  /** 确认前端预签名直传完成 */
+  /** 确认前端预签名直传完成并激活文件元数据 */
   confirmPresignedUpload(id: string) {
     return request<FileObjectItem>(`/api/v1/files/${id}/confirm`, {
       method: 'POST'
@@ -180,13 +180,13 @@ export const fileApi = {
     return request<FileObjectItem>(`/api/v1/files/${id}`)
   },
 
-  /** 获取临时 GET 预签名下载/预览链接 */
+  /** 获取指定文件的临时 GET 预签名下载/预览链接 */
   getPresignedDownloadUrl(id: string, expirySeconds?: number) {
     const qs = expirySeconds ? `?expirySeconds=${expirySeconds}` : ''
     return request<PresignDownloadResult>(`/api/v1/files/${id}/presign-download${qs}`)
   },
 
-  /** 生成同源临时分享链接（默认 15 分钟有效，公网直接可用且不暴露底层存储地址） */
+  /** 生成指定文件的同源临时分享链接（默认 15 分钟有效，无需登录即可经网关安全访问） */
   createShareLink(id: string, expirySeconds?: number) {
     const qs = expirySeconds ? `?expirySeconds=${expirySeconds}` : ''
     return request<FileShareLinkResult>(`/api/v1/files/${id}/share-link${qs}`, {
@@ -194,7 +194,7 @@ export const fileApi = {
     })
   },
 
-  /** 通过同源鉴权流式接口拉取文件预览二进制流 */
+  /** 通过服务端流式内联预览指定文件（携带多租户鉴权与防嗅探响应头） */
   fetchPreviewBlob(id: string, signal?: AbortSignal): Promise<FileBlobResult> {
     return fetchFileBlob(`/api/v1/files/${id}/preview`, {
       signal,
@@ -203,12 +203,12 @@ export const fileApi = {
     })
   },
 
-  /** 通过网关流式下载文件 */
+  /** 通过服务端流式下载指定文件（自动附加 UTF-8 附件文件名响应头） */
   downloadFile(id: string, fallbackName: string) {
     return httpDownloadFile(`/api/v1/files/${id}/download`, fallbackName)
   },
 
-  /** 删除文件 */
+  /** 删除指定文件（逻辑删除元数据并同步清理无引用的对象存储文件） */
   deleteFile(id: string) {
     return request<void>(`/api/v1/files/${id}`, {
       method: 'DELETE'

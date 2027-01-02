@@ -45,6 +45,7 @@ export interface NoticePushEvent {
 }
 
 export const notifyApi = {
+  /** 分页查询当前登录用户的站内信列表 */
   pageInbox(params: NoticeInboxQuery) {
     const query = new URLSearchParams()
     if (params.onlyUnread) query.set('onlyUnread', 'true')
@@ -56,22 +57,27 @@ export const notifyApi = {
     return request<PageResult<NoticeInboxItem>>(`/api/v1/notify/inbox${qs ? `?${qs}` : ''}`)
   },
 
+  /** 查询当前登录用户的未读站内信数量 */
   countUnread() {
     return request<{ unreadCount: number }>('/api/v1/notify/unread-count')
   },
 
+  /** 将单条站内信标记为已读 */
   markRead(recipientRecordId: string) {
     return request<void>(`/api/v1/notify/${recipientRecordId}/read`, { method: 'POST' })
   },
 
+  /** 将当前用户的全部未读站内信一键标记为已读 */
   markAllRead() {
     return request<{ updatedCount: number }>('/api/v1/notify/read-all', { method: 'POST' })
   },
 
+  /** 软删除当前用户的单条站内信 */
   deleteNotice(recipientRecordId: string) {
     return request<void>(`/api/v1/notify/${recipientRecordId}`, { method: 'DELETE' })
   },
 
+  /** 管理员发送站内信（异步队列投递） */
   sendNotice(payload: AdminSendNoticePayload) {
     return request<{ accepted: boolean; recipientCount: number }>('/api/v1/notify/send', {
       method: 'POST',

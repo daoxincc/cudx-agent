@@ -113,6 +113,7 @@ export interface JobLogQuery {
 }
 
 export const jobApi = {
+  /** 分页查询定时任务列表 */
   pageJobs(params: JobInfoQuery) {
     const query = new URLSearchParams()
     if (params.keyword) query.set('keyword', params.keyword)
@@ -129,10 +130,12 @@ export const jobApi = {
     return request<PageResult<JobInfoItem>>(`/api/v1/jobs${qs ? `?${qs}` : ''}`)
   },
 
+  /** 查询单个定时任务详情 */
   getJob(id: string) {
     return request<JobInfoItem>(`/api/v1/jobs/${id}`)
   },
 
+  /** 新增定时任务 */
   createJob(payload: JobInfoSavePayload) {
     return request<JobInfoItem>('/api/v1/jobs', {
       method: 'POST',
@@ -140,6 +143,7 @@ export const jobApi = {
     })
   },
 
+  /** 编辑定时任务 */
   updateJob(id: string, payload: JobInfoSavePayload) {
     return request<JobInfoItem>(`/api/v1/jobs/${id}`, {
       method: 'PUT',
@@ -147,24 +151,28 @@ export const jobApi = {
     })
   },
 
+  /** 删除定时任务（逻辑删除） */
   deleteJob(id: string) {
     return request<void>(`/api/v1/jobs/${id}`, {
       method: 'DELETE'
     })
   },
 
+  /** 启动定时任务 */
   startJob(id: string) {
     return request<JobInfoItem>(`/api/v1/jobs/${id}/start`, {
       method: 'POST'
     })
   },
 
+  /** 暂停定时任务 */
   stopJob(id: string) {
     return request<JobInfoItem>(`/api/v1/jobs/${id}/stop`, {
       method: 'POST'
     })
   },
 
+  /** 手动立即触发一次定时任务 */
   triggerJob(id: string, param?: string) {
     return request<string>(`/api/v1/jobs/${id}/trigger`, {
       method: 'POST',
@@ -172,6 +180,7 @@ export const jobApi = {
     })
   },
 
+  /** 预览未来若干次触发时间 */
   previewNextTimes(scheduleType: string, scheduleConf: string, count = 5) {
     const query = new URLSearchParams({
       scheduleType,
@@ -181,10 +190,12 @@ export const jobApi = {
     return request<string[]>(`/api/v1/jobs/next-trigger-times?${query.toString()}`)
   },
 
+  /** 查询在线执行器与已注册处理器清单 */
   listExecutors() {
     return request<ExecutorServiceItem[]>('/api/v1/jobs/executors')
   },
 
+  /** 分页查询任务执行日志 */
   pageLogs(params: JobLogQuery) {
     const query = new URLSearchParams()
     if (params.jobId) query.set('jobId', params.jobId)
@@ -199,16 +210,19 @@ export const jobApi = {
     return request<PageResult<JobLogItem>>(`/api/v1/jobs/logs${qs ? `?${qs}` : ''}`)
   },
 
+  /** 查询单条任务执行日志详情 */
   getLog(id: string) {
     return request<JobLogItem>(`/api/v1/jobs/logs/${id}`)
   },
 
+  /** 人工终止正在运行的任务实例 */
   killLog(id: string) {
     return request<boolean>(`/api/v1/jobs/logs/${id}/kill`, {
       method: 'POST'
     })
   },
 
+  /** 清理指定保留天数之前的历史执行日志 */
   cleanLogs(retentionDays: number) {
     return request<number>(`/api/v1/jobs/logs/clean?retentionDays=${retentionDays}`, {
       method: 'DELETE'

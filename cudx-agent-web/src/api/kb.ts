@@ -157,8 +157,11 @@ export interface UploadDocResult {
 }
 
 export const kbApi = {
+  /** 查询当前检索服务已注册的 RAG 扩展算子能力清单 */
   listCapabilities: () => request<RagCapabilitiesMap>('/api/v1/rag/capabilities'),
+  /** 查询知识库列表 */
   listKbs: () => request<KnowledgeBase[]>('/api/v1/kb'),
+  /** 新建知识库 */
   createKb: (body: {
     name: string
     description?: string
@@ -171,6 +174,7 @@ export const kbApi = {
     ingestionConfig?: KbIngestionConfig
     retrievalConfig?: KbRetrievalConfig
   }) => request<{ id: string }>('/api/v1/kb', { method: 'POST', body: JSON.stringify(body) }),
+  /** 更新知识库切块策略、模型与检索参数 */
   updateKbConfig: (
     id: string,
     body: {
@@ -184,8 +188,11 @@ export const kbApi = {
       retrievalConfig?: KbRetrievalConfig
     }
   ) => request<void>(`/api/v1/kb/${id}/config`, { method: 'PATCH', body: JSON.stringify(body) }),
+  /** 删除知识库 */
   deleteKb: (id: string) => request<void>(`/api/v1/kb/${id}`, { method: 'DELETE' }),
+  /** 查询指定知识库下的文档清单 */
   listKbDocs: (kbId: string) => request<DocumentFile[]>(`/api/v1/kb/${kbId}/docs`),
+  /** 分页查询指定知识库下的文档清单（支持文件名、解析状态与文件类型筛选） */
   pageKbDocs: (kbId: string, params: DocumentPageParams) => {
     const qs = new URLSearchParams()
     if (params.keyword?.trim()) qs.set('keyword', params.keyword.trim())
@@ -196,8 +203,11 @@ export const kbApi = {
     const queryStr = qs.toString()
     return request<PageResult<DocumentFile>>(`/api/v1/kb/${kbId}/docs/page${queryStr ? `?${queryStr}` : ''}`)
   },
+  /** 查看指定文档的完整切片列表 */
   listDocChunks: (docId: string) => request<DocumentChunkItem[]>(`/api/v1/docs/${docId}/chunks`),
+  /** 删除指定文档及其切片 */
   deleteDoc: (docId: string) => request<void>(`/api/v1/docs/${docId}`, { method: 'DELETE' }),
+  /** 上传文档到指定知识库或会话临时附件并解析建索（支持临时覆盖切块方案） */
   uploadDoc: (
     file: File,
     kbId?: string | null,
@@ -223,7 +233,7 @@ export const kbApi = {
     const qs = params.toString() ? `?${params.toString()}` : ''
     return uploadFormData<UploadDocResult>(`/api/v1/docs/upload${qs}`, form)
   },
-  /** 基于统一文件服务已上传的 fileObjectId 触发文档解析建索（前端单次上传闭环） */
+  /** 基于统一文件服务已留存的 fileObjectId 触发文档解析建索（避免前端重复上传） */
   ingestFromFileObject: (body: {
     fileObjectId: string
     kbId?: string | null
@@ -239,8 +249,10 @@ export const kbApi = {
       body: JSON.stringify(body),
       timeoutMs: 0
     }),
+  /** 执行本地文档 Hybrid RAG 混合检索 */
   searchDocs: (query: string, kbIds?: string[]) =>
     request<CitationItem[]>('/api/v1/search/docs', { method: 'POST', body: JSON.stringify({ query, kbIds, topK: 5 }) }),
+  /** 执行带详细分项得分与阶段耗时的 Hybrid RAG 调试检索 */
   debugSearchDocs: (body: {
     query: string
     kbIds?: string[]

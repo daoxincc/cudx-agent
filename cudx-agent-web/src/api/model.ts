@@ -91,52 +91,67 @@ export interface ImportModelItem {
 }
 
 export const modelApi = {
+  /** 获取当前租户下所有模型供应商 */
   listProviders: () => request<ModelProvider[]>('/api/v1/models/providers'),
+  /** 新增模型供应商 */
   createProvider: (body: SaveProviderPayload) =>
     request<{ id: string }>('/api/v1/models/providers', {
       method: 'POST',
       headers: withEncryptFields('apiKey'),
       body: JSON.stringify(body)
     }),
+  /** 编辑模型供应商 */
   updateProvider: (id: string, body: SaveProviderPayload) =>
     request<void>(`/api/v1/models/providers/${id}`, {
       method: 'PUT',
       headers: withEncryptFields('apiKey'),
       body: JSON.stringify(body)
     }),
+  /** 切换模型供应商启用状态 */
   toggleProviderEnabled: (id: string, enabled: boolean) =>
     request<void>(`/api/v1/models/providers/${id}/enabled`, {
       method: 'PATCH',
       body: JSON.stringify({ enabled })
     }),
+  /** 探测模型供应商连通性 */
   testProvider: (id: string) =>
     request<ProviderHealthResult>(`/api/v1/models/providers/${id}/test`, { method: 'POST' }),
+  /** 删除模型供应商 */
   deleteProvider: (id: string) => request<void>(`/api/v1/models/providers/${id}`, { method: 'DELETE' }),
+  /** 一键同步指定本地 Ollama 供应商下已安装模型 */
   syncOllama: (id: string) => request<string[]>(`/api/v1/models/providers/${id}/sync-ollama`, { method: 'POST' }),
+  /** 拉取指定供应商远程可用模型列表（支持 OpenAI 兼容协议与 Ollama） */
   fetchRemoteModels: (id: string) => request<RemoteModelItem[]>(`/api/v1/models/providers/${id}/remote-models`),
+  /** 批量导入用户勾选的远程模型定义 */
   importModels: (id: string, models: ImportModelItem[]) =>
     request<string[]>(`/api/v1/models/providers/${id}/import-models`, {
       method: 'POST',
       body: JSON.stringify({ models })
     }),
 
+  /** 获取当前租户下所有模型定义 */
   listModels: () => request<ModelDefinition[]>('/api/v1/models/definitions'),
+  /** 新增模型定义 */
   createModel: (body: SaveModelPayload) =>
     request<{ id: string }>('/api/v1/models/definitions', {
       method: 'POST',
       body: JSON.stringify(body)
     }),
+  /** 编辑模型定义 */
   updateModel: (id: string, body: SaveModelPayload) =>
     request<void>(`/api/v1/models/definitions/${id}`, {
       method: 'PUT',
       body: JSON.stringify(body)
     }),
+  /** 切换模型定义启用状态 */
   toggleModelEnabled: (id: string, enabled: boolean) =>
     request<void>(`/api/v1/models/definitions/${id}/enabled`, {
       method: 'PATCH',
       body: JSON.stringify({ enabled })
     }),
+  /** 将指定模型设为同用途默认模型 */
   setDefaultModel: (id: string) =>
     request<void>(`/api/v1/models/definitions/${id}/set-default`, { method: 'POST' }),
+  /** 删除模型定义 */
   deleteModel: (id: string) => request<void>(`/api/v1/models/definitions/${id}`, { method: 'DELETE' })
 }

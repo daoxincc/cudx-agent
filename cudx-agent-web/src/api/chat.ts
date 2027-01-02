@@ -28,18 +28,27 @@ export interface ChatStreamPayload {
 }
 
 export const chatApi = {
+  /** 获取会话列表 */
   listSessions: () => request<ChatSession[]>('/api/v1/sessions'),
+  /** 创建新会话 */
   createSession: (title?: string, modelId?: string, agentAppId?: string) =>
     request<{ id: string }>('/api/v1/sessions', { method: 'POST', body: JSON.stringify({ title, modelId, agentAppId }) }),
+  /** 更新指定会话属性（支持重命名与置顶/取消置顶） */
   updateSession: (sessionId: string, body: { title?: string; pinned?: boolean }) =>
     request<void>(`/api/v1/sessions/${sessionId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  /** 更新指定会话绑定的模型 */
   updateSessionModel: (sessionId: string, modelId: string) =>
     request<void>(`/api/v1/sessions/${sessionId}/model`, { method: 'PATCH', body: JSON.stringify({ modelId }) }),
+  /** 更新指定会话绑定的 Agent 应用（agentAppId 为 null 表示切回通用助手） */
   updateSessionAgent: (sessionId: string, agentAppId: string | null) =>
     request<void>(`/api/v1/sessions/${sessionId}/agent`, { method: 'PATCH', body: JSON.stringify({ agentAppId }) }),
+  /** 删除指定会话 */
   deleteSession: (id: string) => request<void>(`/api/v1/sessions/${id}`, { method: 'DELETE' }),
+  /** 获取指定会话的历史消息 */
   listMessages: (sessionId: string) => request<any[]>(`/api/v1/sessions/${sessionId}/messages`),
+  /** 主动中止指定 runId 对应的流式生成任务（强校验任务归属，禁止跨用户中止） */
   cancelRun: (runId: string) => request<void>(`/api/v1/chat/${runId}/cancel`, { method: 'POST' }),
+  /** 对指定高危工具调用提交批准或拒绝决策，并实时唤醒挂起的 Agent 执行任务 */
   submitToolApprovalDecision: (approvalId: string, approved: boolean, reason?: string) =>
     request<void>(`/api/v1/chat/tool-approvals/${encodeURIComponent(approvalId)}/decision`, {
       method: 'POST',
@@ -119,6 +128,7 @@ function interruptedStreamError(url: string) {
   return new ApiError(i18n.global.t('common.httpError.network'), 0, 0, 'NETWORK', undefined, url)
 }
 
+/** 发起 SSE 流式对话，并在异常断线时按 runId 与 Last-Event-ID 自动重连续传 */
 export async function streamChat(
   payload: ChatStreamPayload,
   onEvent: (event: string, data: any) => void,

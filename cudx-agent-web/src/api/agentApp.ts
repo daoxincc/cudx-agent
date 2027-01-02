@@ -58,12 +58,16 @@ export interface AgentAppDetail extends AgentAppItem {
 }
 
 export const agentAppApi = {
+  /** 查询 Agent 应用管理列表 */
   listApps: (keyword?: string) => {
     const qs = keyword ? `?keyword=${encodeURIComponent(keyword)}` : ''
     return request<AgentAppItem[]>(`/api/v1/agents${qs}`)
   },
+  /** 查询当前用户在工作台可用的已发布 Agent 应用列表 */
   listWorkspaceApps: () => request<AgentAppItem[]>('/api/v1/agents/workspace'),
+  /** 查询指定 Agent 应用详情（含草稿、版本历史与授权角色） */
   getDetail: (id: string) => request<AgentAppDetail>(`/api/v1/agents/${id}`),
+  /** 新建 Agent 应用 */
   createApp: (body: {
     appCode: string
     name: string
@@ -72,6 +76,7 @@ export const agentAppApi = {
     mode?: string
     visibility?: string
   }) => request<{ id: string }>('/api/v1/agents', { method: 'POST', body: JSON.stringify(body) }),
+  /** 编辑 Agent 应用基础信息 */
   updateApp: (
     id: string,
     body: {
@@ -84,6 +89,7 @@ export const agentAppApi = {
       status?: string
     }
   ) => request<void>(`/api/v1/agents/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** 保存 Agent 应用草稿配置 */
   saveDraft: (
     id: string,
     body: {
@@ -104,9 +110,12 @@ export const agentAppApi = {
       suggestedQuestions: string[]
     }
   ) => request<void>(`/api/v1/agents/${id}/draft`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** 发布 Agent 应用新版本 */
   publishApp: (id: string) =>
     request<{ versionId: string; versionNo: number }>(`/api/v1/agents/${id}/publish`, { method: 'POST' }),
+  /** 删除 Agent 应用 */
   deleteApp: (id: string) => request<void>(`/api/v1/agents/${id}`, { method: 'DELETE' }),
+  /** 更新指定资产的角色授权白名单 */
   updateAssetGrants: (assetType: string, assetId: string, roleCodes: string[]) =>
     request<void>(`/api/v1/grants/${assetType}/${assetId}`, {
       method: 'PUT',
