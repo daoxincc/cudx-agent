@@ -436,7 +436,7 @@ onMounted(() => {
               </el-tag>
             </span>
           </template>
-          <!-- 加载实时异常告警失败 -->
+          <!-- i18n(error-message): 加载实时异常告警失败 -->
           <CudxTable
             ref="alertTableRef"
             :request="loadAlerts"

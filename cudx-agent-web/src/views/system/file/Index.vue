@@ -83,7 +83,7 @@ const { t } = useI18n()
       <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
-    <!-- 加载文件列表失败 -->
+    <!-- i18n(error-message): 加载文件列表失败 -->
     <CudxTable
       ref="tableRef"
       :request="fileApi.listFiles"

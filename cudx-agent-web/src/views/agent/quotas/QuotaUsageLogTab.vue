@@ -83,7 +83,7 @@ defineExpose({ load })
       </div>
     </div>
 
-    <!-- 加载 Token 消耗流水失败 -->
+    <!-- i18n(error-message): 加载 Token 消耗流水失败 -->
     <CudxTable
       ref="tableRef"
       :request="fetchLogs"

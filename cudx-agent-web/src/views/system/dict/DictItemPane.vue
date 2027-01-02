@@ -105,7 +105,7 @@ defineExpose({ reload, loading })
       </AuthPermission>
     </div>
 
-    <!-- 加载字典项列表失败 -->
+    <!-- i18n(error-message): 加载字典项列表失败 -->
     <CudxTable
       ref="tableRef"
       class="dict-item-table"

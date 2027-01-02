@@ -106,7 +106,7 @@ async function handleDelete(row: WorkflowDefinition) {
       <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
-    <!-- 加载工作流定义失败 -->
+    <!-- i18n(error-message): 加载工作流定义失败 -->
     <CudxTable
       ref="tableRef"
       :request="fetchDefinitions"

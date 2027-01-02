@@ -38,7 +38,7 @@ defineExpose({ reload })
 
 <template>
   <div class="cudx-flex-fill">
-    <!-- 加载周期用量账本失败 -->
+    <!-- i18n(error-message): 加载周期用量账本失败 -->
     <CudxTable ref="tableRef" :request="fetchLedger" :query="query" :error-message="t('agent.quotas.loadLedgerFailed')">
       <template #search="{ search }">
         <!-- 全部场景 -->

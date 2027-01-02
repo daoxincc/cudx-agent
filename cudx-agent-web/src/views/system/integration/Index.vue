@@ -205,7 +205,7 @@ const { t } = useI18n()
         />
       </template>
 
-      <!-- 加载外部接口定义失败 -->
+      <!-- i18n(error-message): 加载外部接口定义失败 -->
       <CudxTable
           ref="endpointTableRef"
           :request="fetchEndpoints"

@@ -56,7 +56,7 @@ defineExpose({ reload, removeAndReload, loading })
       </AuthPermission>
     </div>
 
-    <!-- 加载字典类型列表失败 -->
+    <!-- i18n(error-message): 加载字典类型列表失败 -->
     <CudxTable
       ref="tableRef"
       :request="dictApi.pageTypes"

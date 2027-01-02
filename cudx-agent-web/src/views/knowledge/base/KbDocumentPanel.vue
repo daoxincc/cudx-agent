@@ -235,7 +235,7 @@ defineExpose({
       @change="handleFileChange"
     />
 
-    <!-- 加载知识库文档失败 -->
+    <!-- i18n(error-message): 加载知识库文档失败 -->
     <CudxTable
       ref="tableRef"
       :request="fetchDocuments"

@@ -92,7 +92,7 @@ onMounted(loadPermissions)
       <el-button :loading="tableRef?.loading" @click="handleRefresh">{{ t('common.refresh') }}</el-button>
     </template>
 
-    <!-- 加载角色列表失败 -->
+    <!-- i18n(error-message): 加载角色列表失败 -->
     <CudxTable
       ref="tableRef"
       :request="systemApi.listRoles"

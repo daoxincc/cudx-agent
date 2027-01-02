@@ -96,7 +96,7 @@ async function handleTerminate(row: WorkflowInstance) {
       <el-button :icon="Refresh" :loading="tableRef?.loading" @click="tableRef?.reload()">{{ t('common.refresh') }}</el-button>
     </template>
 
-    <!-- 加载流程实例失败 -->
+    <!-- i18n(error-message): 加载流程实例失败 -->
     <CudxTable
       ref="tableRef"
       :request="fetchInstances"
