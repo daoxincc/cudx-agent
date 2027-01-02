@@ -96,29 +96,60 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
+    /**
+     * 校验用户在指定租户与组织下当前是否仍具备执行指定受控动作的权限。
+     *
+     * @param tenantId   目标动作租户 ID
+     * @param userId     原发起人用户 ID（UUID）或兼容用户名
+     * @param actionCode 受控动作编码
+     * @param orgId      目标动作所属组织 ID
+     * @return 校验通过返回 {@code true}，参数缺失、身份/租户/组织不匹配或远程异常一律按 fail-closed 返回 {@code false}
+     */
     @Override
-    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
-        if (systemAuthClient == null || userId == null || userId.isBlank()) {
-            log.warn("执行前权限复核按 fail-closed 拒绝：客户端缺失={}，userId={}", systemAuthClient == null, userId);
+    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
+        if (systemAuthClient == null
+                || tenantId == null || tenantId.isBlank()
+                || orgId == null
+                || userId == null || userId.isBlank()) {
+            log.warn("执行前权限复核按 fail-closed 拒绝：客户端或目标租户/组织/用户参数缺失，clientMissing={} tenantId={} orgId={} userId={}",
+                    systemAuthClient == null, tenantId, orgId, userId);
+            return false;
+        }
+        String expectedTenant = tenantId.trim();
+        String expectedUser = userId.trim();
+        UUID targetUserId = parseUuid(expectedUser);
+        // UUID.fromString 也接受缩写，不能把非规范标识解释成其他用户的主键。
+        if (targetUserId != null && !targetUserId.toString().equalsIgnoreCase(expectedUser)) {
             return false;
         }
         try {
-            R<SystemUserAuthDTO> resp = loadUserAuth(userId.trim());
+            // UUID 用户固定以 strict=false 查询目标组织权限，禁止触发用户组织切换；查询异常绝不降级用户名
+            R<SystemUserAuthDTO> resp = targetUserId != null
+                    ? systemAuthClient.loadUserByIdAndOrg(targetUserId, orgId, false)
+                    : systemAuthClient.loadUserByUsername(expectedUser);
             if (resp == null || resp.code() != 0 || resp.data() == null) {
-                log.warn("执行前权限复核按 fail-closed 拒绝：用户鉴权查询返回为空，userId={}", userId);
+                log.warn("执行前权限复核按 fail-closed 拒绝：用户鉴权查询返回为空，userId={} orgId={}", expectedUser, orgId);
                 return false;
             }
             SystemUserAuthDTO auth = resp.data();
-            // 校验用户所属租户与目标动作租户一致，防止跨租户越权
-            if (tenantId != null && !tenantId.isBlank()
-                    && auth.tenantId() != null && !auth.tenantId().isBlank()
-                    && !tenantId.trim().equals(auth.tenantId().trim())) {
-                log.warn("执行前权限复核按 fail-closed 拒绝：租户不匹配，userId={} expected={} actual={}",
-                        userId, tenantId, auth.tenantId());
+            // 即使管理员也必须先核验返回身份、租户与激活组织精确一致，杜绝跨组织回退或错人越权
+            if (!matchesExpectedIdentity(auth, targetUserId, expectedUser)) {
+                log.warn("执行前权限复核按 fail-closed 拒绝：返回用户身份与目标不匹配，expectedUser={} actualId={} actualUsername={}",
+                        expectedUser, auth.id(), auth.username());
+                return false;
+            }
+            if (!expectedTenant.equals(auth.tenantId())) {
+                log.warn("执行前权限复核按 fail-closed 拒绝：租户不匹配或缺失，userId={} expectedTenant={} actualTenant={}",
+                        expectedUser, expectedTenant, auth.tenantId());
+                return false;
+            }
+            if (!orgId.equals(auth.activeOrgId())) {
+                log.warn("执行前权限复核按 fail-closed 拒绝：激活组织不匹配或发生跨组织回退，userId={} expectedOrgId={} actualOrgId={}",
+                        expectedUser, orgId, auth.activeOrgId());
                 return false;
             }
             if (!isAccountActive(auth.status())) {
-                log.warn("执行前权限复核按 fail-closed 拒绝：账号非启用状态，userId={} status={}", userId, auth.status());
+                log.warn("执行前权限复核按 fail-closed 拒绝：账号非启用状态，userId={} status={}", expectedUser, auth.status());
                 return false;
             }
             if (auth.isAdmin()) {
@@ -148,8 +179,8 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
             }
             return false;
         } catch (Exception ex) {
-            log.warn("执行前权限复核因远程鉴权查询异常按 fail-closed 拒绝，userId={}，原因：{}",
-                    userId, ex.getMessage());
+            log.warn("执行前权限复核因远程鉴权查询异常按 fail-closed 拒绝，userId={} orgId={}，原因：{}",
+                    expectedUser, orgId, ex.getMessage());
             return false;
         }
     }
@@ -365,18 +396,19 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
     }
 
     /**
-     * 根据用户 ID（优先按 UUID 查询，否则按用户名查询）加载系统鉴权信息。
+     * 核验鉴权接口返回的用户身份与目标发起人精确一致：
+     * UUID 路径要求返回 {@code id} 精确相等；用户名兼容路径要求非空返回 {@code id} 且 {@code username} 精确相等。
      *
-     * @param userId 用户 ID 或用户名
-     * @return 用户鉴权响应
+     * @param auth         鉴权接口返回的用户快照
+     * @param targetUserId 目标用户 UUID（用户名兼容路径为 {@code null}）
+     * @param expectedUser 目标用户标识（UUID 字符串或用户名）
+     * @return 身份核验一致返回 {@code true}，否则返回 {@code false}
      */
-    private R<SystemUserAuthDTO> loadUserAuth(String userId) {
-        try {
-            UUID uuid = UUID.fromString(userId);
-            return systemAuthClient.loadUserByIdAndOrg(uuid, null, false);
-        } catch (IllegalArgumentException ignored) {
-            return systemAuthClient.loadUserByUsername(userId);
+    private boolean matchesExpectedIdentity(SystemUserAuthDTO auth, UUID targetUserId, String expectedUser) {
+        if (targetUserId != null) {
+            return targetUserId.equals(auth.id());
         }
+        return auth.id() != null && expectedUser.equals(auth.username());
     }
 
     /**
@@ -416,6 +448,7 @@ public class SystemAuthPreExecutionVerifier implements ControlledActionExecution
         try {
             return UUID.fromString(String.valueOf(raw).trim());
         } catch (IllegalArgumentException ex) {
+            log.debug("标识不是有效的 UUID");
             return null;
         }
     }

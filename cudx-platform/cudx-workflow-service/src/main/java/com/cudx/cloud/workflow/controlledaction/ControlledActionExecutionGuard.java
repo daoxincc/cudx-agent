@@ -92,7 +92,7 @@ public class ControlledActionExecutionGuard {
          */
         PreExecutionVerifier DENY_ALL = new PreExecutionVerifier() {
             @Override
-            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
                 return false;
             }
 
@@ -108,9 +108,15 @@ public class ControlledActionExecutionGuard {
         };
 
         /**
-         * 校验用户当前是否仍具备执行指定受控动作的权限。
+         * 校验用户在指定租户与组织下当前是否仍具备执行指定受控动作的权限。
+         *
+         * @param tenantId   租户 ID
+         * @param userId     发起人用户 ID 或用户名
+         * @param actionCode 受控动作编码
+         * @param orgId      受控动作所属组织 ID
+         * @return 具备执行权限返回 {@code true}，否则返回 {@code false}
          */
-        boolean hasRequiredPermission(String tenantId, String userId, String actionCode);
+        boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId);
 
         /**
          * 校验发起/绑定该受控动作的 Agent 或流程契约是否授权执行本次动作与目标写端点（Wave 1 G1）。
@@ -189,7 +195,7 @@ public class ControlledActionExecutionGuard {
             // 发起人已不具备该受控动作的执行权限，已拒绝执行外部写入
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED);
         }
-        if (!verifier.hasRequiredPermission(tenantId, persistedStarterId, action.getActionCode())) {
+        if (!verifier.hasRequiredPermission(tenantId, persistedStarterId, action.getActionCode(), action.getOrgId())) {
             markPrecheckFailed(action.getId(), "发起人执行权限已被撤销");
             // 发起人已不具备该受控动作的执行权限，已拒绝执行外部写入
             throw BusinessException.of(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED);

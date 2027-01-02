@@ -7,6 +7,8 @@ import com.cudx.cloud.api.integration.dto.IntegrationInvokeRequest;
 import com.cudx.cloud.api.integration.dto.IntegrationInvokeResponse;
 import com.cudx.cloud.api.integration.enums.IntegrationCallerModule;
 import com.cudx.cloud.api.integration.enums.IntegrationProtocol;
+import com.cudx.cloud.api.system.client.SystemAuthClient;
+import com.cudx.cloud.api.system.dto.SystemUserAuthDTO;
 import com.cudx.cloud.api.workflow.enums.ControlledActionStatus;
 import com.cudx.cloud.api.workflow.enums.ControlledActionWritebackStatus;
 import com.cudx.cloud.common.api.R;
@@ -36,6 +38,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -66,6 +69,7 @@ class ControlledActionG1AcceptanceTest {
 
     private ControlledActionExecutionGuard guard;
     private UUID actionId;
+    private UUID actionOrgId;
     private Map<String, Object> approvedParams;
     private WfControlledActionEntity approvedAction;
 
@@ -85,11 +89,13 @@ class ControlledActionG1AcceptanceTest {
         guard = new ControlledActionExecutionGuard(actionMapper, integrationClient, objectMapper, verifier, SECRET);
 
         actionId = UUID.randomUUID();
+        actionOrgId = UUID.randomUUID();
         approvedParams = Map.of("orderId", "SO-2026-001", "newAmount", 12800, "bizObjectVersion", "v1");
         String canonical = objectMapper.writeValueAsString(ControlledActionTokenSigner.canonicalizeValue(approvedParams));
         approvedAction = new WfControlledActionEntity();
         approvedAction.setId(actionId);
         approvedAction.setTenantId("tenant-pilot");
+        approvedAction.setOrgId(actionOrgId);
         approvedAction.setStarterId("starter-1");
         approvedAction.setActionCode("erp.order.modify");
         approvedAction.setActionVersion("v1");
@@ -132,7 +138,7 @@ class ControlledActionG1AcceptanceTest {
     @Test
     @DisplayName("G1: 审批后发起人权限被撤销 -> 403 阻断、标 PRECHECK_FAILED、零写入")
     void revokedPermission_blockedWithZeroWrite() {
-        when(verifier.hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify")).thenReturn(false);
+        when(verifier.hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify", actionOrgId)).thenReturn(false);
         when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
@@ -140,7 +146,7 @@ class ControlledActionG1AcceptanceTest {
                         actionId, "starter-1", approvedParams, null)));
         assertEquals(403, ex.getCode());
         assertEquals(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED.messageCode(), ex.getMessageCode());
-        verify(verifier).hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify");
+        verify(verifier).hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify", actionOrgId);
         verifyNoMoreInteractions(verifier);
         verify(actionMapper).update(any());
         verify(integrationClient, never()).invoke(any());
@@ -182,7 +188,7 @@ class ControlledActionG1AcceptanceTest {
      * @param version 当前对象版本
      */
     private void allowExecutionWithVersion(String version) {
-        when(verifier.hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify")).thenReturn(true);
+        when(verifier.hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify", actionOrgId)).thenReturn(true);
         when(verifier.isAgentAuthorizedForAction(approvedAction)).thenReturn(true);
         when(verifier.fetchCurrentBizObjectVersion("tenant-pilot", "erp.order.modify", "SO-2026-001"))
                 .thenReturn(version);
@@ -213,7 +219,7 @@ class ControlledActionG1AcceptanceTest {
         IntegrationInvokeResponse result = guard.verifyAndInvoke(
                 new ControlledActionExecutionGuard.InvokeCommand(actionId, "starter-1", approvedParams, null));
         assertTrue(result.success());
-        verify(verifier).hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify");
+        verify(verifier).hasRequiredPermission("tenant-pilot", "starter-1", "erp.order.modify", actionOrgId);
         verify(verifier).isAgentAuthorizedForAction(approvedAction);
         verify(verifier).fetchCurrentBizObjectVersion("tenant-pilot", "erp.order.modify", "SO-2026-001");
 
@@ -258,8 +264,8 @@ class ControlledActionG1AcceptanceTest {
         ControlledActionExecutionGuard.PreExecutionVerifier denyAgentVerifier =
                 new ControlledActionExecutionGuard.PreExecutionVerifier() {
                     @Override
-                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
-                        return true;
+                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
+                        return actionOrgId.equals(orgId);
                     }
 
                     @Override
@@ -307,26 +313,29 @@ class ControlledActionG1AcceptanceTest {
     @Test
     @DisplayName("G1/P0-4: 执行前权限严格要求 wf:action:execute（拒绝普通 wf:instance:start），且实时校验 Agent 动作授权撤销")
     void systemAuthVerifier_checksOfficialWorkflowPermissionCodes() {
-        com.cudx.cloud.api.system.client.SystemAuthClient authClient =
-                mock(com.cudx.cloud.api.system.client.SystemAuthClient.class);
+        SystemAuthClient authClient = mock(SystemAuthClient.class);
+        UUID targetOrgId = UUID.randomUUID();
 
         // 1. 仅持有普通发起权限 wf:instance:start 时必须拒绝执行受控外部写动作
         UUID uidStartOnly = UUID.randomUUID();
-        when(authClient.loadUserByIdAndOrg(uidStartOnly, null, false)).thenReturn(R.ok(
-                new com.cudx.cloud.api.system.dto.SystemUserAuthDTO(
+        when(authClient.loadUserByIdAndOrg(uidStartOnly, targetOrgId, false)).thenReturn(R.ok(
+                new SystemUserAuthDTO(
                         uidStartOnly, "tenant-pilot", "u-start", "普通发起人", "", "", "ACTIVE", false,
-                        null, null, null, null, List.of(), List.of("USER"), List.of("wf:instance:start"))));
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("USER"), List.of("wf:instance:start"))));
 
-        // 2. 持有受控动作专属执行权限 wf:action:execute 时允许通过
+        // 2. 持有受控动作专属执行权限 wf:action:execute 且组织/租户/用户一致时允许通过
         UUID uidExec = UUID.randomUUID();
-        when(authClient.loadUserByIdAndOrg(uidExec, null, false)).thenReturn(R.ok(
-                new com.cudx.cloud.api.system.dto.SystemUserAuthDTO(
+        when(authClient.loadUserByIdAndOrg(uidExec, targetOrgId, false)).thenReturn(R.ok(
+                new SystemUserAuthDTO(
                         uidExec, "tenant-pilot", "u-exec", "受控执行人", "", "", "ACTIVE", false,
-                        null, null, null, null, List.of(), List.of("DEVELOPER"), List.of("wf:action:execute"))));
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("DEVELOPER"), List.of("wf:action:execute"))));
 
         SystemAuthPreExecutionVerifier verifier = new SystemAuthPreExecutionVerifier(authClient);
-        assertEquals(false, verifier.hasRequiredPermission("tenant-pilot", uidStartOnly.toString(), "erp.order.modify"));
-        assertTrue(verifier.hasRequiredPermission("tenant-pilot", uidExec.toString(), "erp.order.modify"));
+        assertFalse(verifier.hasRequiredPermission("tenant-pilot", uidStartOnly.toString(), "erp.order.modify", targetOrgId));
+        assertTrue(verifier.hasRequiredPermission("tenant-pilot", uidExec.toString(), "erp.order.modify", targetOrgId));
+        verify(authClient).loadUserByIdAndOrg(uidStartOnly, targetOrgId, false);
+        verify(authClient).loadUserByIdAndOrg(uidExec, targetOrgId, false);
+        verify(authClient, never()).loadUserByUsername(any());
 
         // 3. 实时 Agent 动作授权校验：绑定 Agent 授权被撤销后立即阻断在途受控动作
         com.cudx.cloud.workflow.mapper.WfInstanceMapper instMapper =
@@ -407,6 +416,142 @@ class ControlledActionG1AcceptanceTest {
         when(bundleClient.isAgentActionAuthorized("tenant-pilot", null, "agent-a", "erp.order.modify", "erp.order.modify"))
                 .thenReturn(R.ok(true));
         assertTrue(fullVerifier.isAgentAuthorizedForAction(boundByAgentA));
+    }
+
+    @Test
+    @DisplayName("G1: 跨组织回退必须拒绝且严禁 strict=true 切换组织")
+    void systemAuthVerifier_rejectsCrossOrgFallbackWithoutSwitchingOrg() {
+        SystemAuthClient authClient = mock(SystemAuthClient.class);
+        UUID uid = UUID.randomUUID();
+        UUID targetOrgId = UUID.randomUUID();
+        UUID fallbackOrgId = UUID.randomUUID();
+        when(authClient.loadUserByIdAndOrg(uid, targetOrgId, false)).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        uid, "tenant-pilot", "u-cross-org", "跨组织用户", "", "", "ACTIVE", false,
+                        fallbackOrgId, "ORG-2", "回退组织", null, List.of(), List.of("DEVELOPER"), List.of("wf:action:execute"))));
+
+        SystemAuthPreExecutionVerifier authVerifier = new SystemAuthPreExecutionVerifier(authClient);
+        approvedAction.setStarterId(uid.toString());
+        approvedAction.setOrgId(targetOrgId);
+        when(actionMapper.selectById(actionId)).thenReturn(approvedAction);
+        ControlledActionExecutionGuard realGuard = new ControlledActionExecutionGuard(
+                actionMapper, integrationClient, objectMapper, authVerifier, SECRET);
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                realGuard.verifyAndInvoke(new ControlledActionExecutionGuard.InvokeCommand(
+                        actionId, uid.toString(), approvedParams, null)));
+        assertEquals(WorkflowErrorCode.CONTROLLED_ACTION_STARTER_UNAUTHORIZED.messageCode(), ex.getMessageCode());
+        verifyNoInteractions(integrationClient);
+        verify(authClient).loadUserByIdAndOrg(uid, targetOrgId, false);
+        verify(authClient, never()).loadUserByIdAndOrg(uid, targetOrgId, true);
+        verify(authClient, never()).loadUserByUsername(any());
+    }
+
+    @Test
+    @DisplayName("G1: 缺失目标租户/组织/用户或返回租户缺失时一律 fail-closed 拒绝")
+    void systemAuthVerifier_rejectsMissingTenantOrOrgOrUser() {
+        SystemAuthClient authClient = mock(SystemAuthClient.class);
+        UUID uid = UUID.randomUUID();
+        UUID targetOrgId = UUID.randomUUID();
+        SystemAuthPreExecutionVerifier authVerifier = new SystemAuthPreExecutionVerifier(authClient);
+
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", "1-2-3-4-5", "erp.order.modify", targetOrgId));
+        assertFalse(authVerifier.hasRequiredPermission(null, uid.toString(), "erp.order.modify", targetOrgId));
+        assertFalse(authVerifier.hasRequiredPermission("   ", uid.toString(), "erp.order.modify", targetOrgId));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", uid.toString(), "erp.order.modify", null));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", null, "erp.order.modify", targetOrgId));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", "   ", "erp.order.modify", targetOrgId));
+        verifyNoInteractions(authClient);
+
+        // 远端返回缺失租户时，即使具备管理权限也必须拒绝
+        when(authClient.loadUserByIdAndOrg(uid, targetOrgId, false)).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        uid, null, "u-no-tenant", "缺租户用户", "", "", "ACTIVE", true,
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("ADMIN"), List.of("*"))));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", uid.toString(), "erp.order.modify", targetOrgId));
+        verify(authClient).loadUserByIdAndOrg(uid, targetOrgId, false);
+        verifyNoMoreInteractions(authClient);
+    }
+
+    @Test
+    @DisplayName("G1: 错误用户、UUID 查询异常禁止降级用户名、用户名兼容路径一致性校验")
+    void systemAuthVerifier_rejectsWrongUserAndUuidExceptionFallback() {
+        SystemAuthClient authClient = mock(SystemAuthClient.class);
+        UUID targetUid = UUID.randomUUID();
+        UUID wrongUid = UUID.randomUUID();
+        UUID targetOrgId = UUID.randomUUID();
+        UUID otherOrgId = UUID.randomUUID();
+        SystemAuthPreExecutionVerifier authVerifier = new SystemAuthPreExecutionVerifier(authClient);
+
+        // 1. UUID 路径返回不同用户 ID（即使管理员且同租户同组织）-> 拒绝
+        when(authClient.loadUserByIdAndOrg(targetUid, targetOrgId, false)).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        wrongUid, "tenant-pilot", "u-wrong", "错误用户", "", "", "ACTIVE", true,
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("ADMIN"), List.of("*"))));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", targetUid.toString(), "erp.order.modify", targetOrgId));
+
+        // 2. UUID 查询抛出 IllegalArgumentException 时严禁降级按用户名查询
+        UUID errorUid = UUID.randomUUID();
+        when(authClient.loadUserByIdAndOrg(errorUid, targetOrgId, false))
+                .thenThrow(new IllegalArgumentException("远程参数校验失败"));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", errorUid.toString(), "erp.order.modify", targetOrgId));
+        verify(authClient, never()).loadUserByUsername(errorUid.toString());
+
+        // 3. 用户名兼容路径：错用户名、空返回 id、错租户、错组织全部拒绝
+        when(authClient.loadUserByUsername("legacy-wrong-name")).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        UUID.randomUUID(), "tenant-pilot", "other-name", "错误用户名", "", "", "ACTIVE", true,
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("ADMIN"), List.of("*"))));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", "legacy-wrong-name", "erp.order.modify", targetOrgId));
+
+        when(authClient.loadUserByUsername("legacy-null-id")).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        null, "tenant-pilot", "legacy-null-id", "空ID用户", "", "", "ACTIVE", true,
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("ADMIN"), List.of("*"))));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", "legacy-null-id", "erp.order.modify", targetOrgId));
+
+        when(authClient.loadUserByUsername("legacy-wrong-tenant")).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        UUID.randomUUID(), "tenant-other", "legacy-wrong-tenant", "错租户用户", "", "", "ACTIVE", true,
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("ADMIN"), List.of("*"))));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", "legacy-wrong-tenant", "erp.order.modify", targetOrgId));
+
+        when(authClient.loadUserByUsername("legacy-wrong-org")).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        UUID.randomUUID(), "tenant-pilot", "legacy-wrong-org", "错组织用户", "", "", "ACTIVE", true,
+                        otherOrgId, "ORG-2", "其他组织", null, List.of(), List.of("ADMIN"), List.of("*"))));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", "legacy-wrong-org", "erp.order.modify", targetOrgId));
+    }
+
+    @Test
+    @DisplayName("G1: 管理员跨组织回退拒绝，同组织管理员与用户名兼容正例均通过")
+    void systemAuthVerifier_rejectsAdminInWrongOrgAndAllowsMatchingPositiveCases() {
+        SystemAuthClient authClient = mock(SystemAuthClient.class);
+        UUID adminUid = UUID.randomUUID();
+        UUID targetOrgId = UUID.randomUUID();
+        UUID wrongOrgId = UUID.randomUUID();
+        SystemAuthPreExecutionVerifier authVerifier = new SystemAuthPreExecutionVerifier(authClient);
+
+        // 1. 管理员返回激活组织与目标组织不一致 -> 拒绝
+        when(authClient.loadUserByIdAndOrg(adminUid, targetOrgId, false)).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        adminUid, "tenant-pilot", "admin-user", "管理员", "", "", "ACTIVE", true,
+                        wrongOrgId, "ORG-2", "错误组织", null, List.of(), List.of("ADMIN"), List.of())));
+        assertFalse(authVerifier.hasRequiredPermission("tenant-pilot", adminUid.toString(), "erp.order.modify", targetOrgId));
+
+        // 2. 正例：管理员返回 id、租户、激活组织均精确一致 -> 通过
+        when(authClient.loadUserByIdAndOrg(adminUid, targetOrgId, false)).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        adminUid, "tenant-pilot", "admin-user", "管理员", "", "", "ACTIVE", true,
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("ADMIN"), List.of())));
+        assertTrue(authVerifier.hasRequiredPermission("tenant-pilot", adminUid.toString(), "erp.order.modify", targetOrgId));
+        verify(authClient, never()).loadUserByIdAndOrg(adminUid, targetOrgId, true);
+
+        // 3. 正例：用户名兼容路径返回非空 id、精确用户名、租户、组织与动作权限 -> 通过
+        when(authClient.loadUserByUsername("legacy-exec")).thenReturn(R.ok(
+                new SystemUserAuthDTO(
+                        UUID.randomUUID(), "tenant-pilot", "legacy-exec", "兼容执行人", "", "", "ACTIVE", false,
+                        targetOrgId, "ORG-1", "试点组织", null, List.of(), List.of("DEVELOPER"), List.of("wf:action:execute"))));
+        assertTrue(authVerifier.hasRequiredPermission("tenant-pilot", "legacy-exec", "erp.order.modify", targetOrgId));
     }
 
     @Test

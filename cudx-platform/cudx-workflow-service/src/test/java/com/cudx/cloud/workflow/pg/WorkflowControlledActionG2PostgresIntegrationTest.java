@@ -646,7 +646,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         ControlledActionExecutionGuard.PreExecutionVerifier allowTestVerifier =
                 new ControlledActionExecutionGuard.PreExecutionVerifier() {
                     @Override
-                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
                         return true;
                     }
 
@@ -926,7 +926,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
         ControlledActionExecutionGuard.PreExecutionVerifier allowVerifier =
                 new ControlledActionExecutionGuard.PreExecutionVerifier() {
                     @Override
-                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+                    public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
                         return true;
                     }
 
@@ -989,7 +989,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
                         "{\"receiptId\":\"RCPT-NO-STATUS\"}", Map.of("receiptId", "RCPT-NO-STATUS"), "")));
         ControlledActionExecutionGuard.PreExecutionVerifier allowAll = new ControlledActionExecutionGuard.PreExecutionVerifier() {
             @Override
-            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
                 return true;
             }
 
@@ -1158,7 +1158,7 @@ class WorkflowControlledActionG2PostgresIntegrationTest {
 
         ControlledActionExecutionGuard.PreExecutionVerifier allowAll = new ControlledActionExecutionGuard.PreExecutionVerifier() {
             @Override
-            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode) {
+            public boolean hasRequiredPermission(String tenantId, String userId, String actionCode, UUID orgId) {
                 return true;
             }
 
