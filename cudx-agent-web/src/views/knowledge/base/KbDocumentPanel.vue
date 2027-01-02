@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Document, Loading, Refresh, Upload, View } from '@element-plus/icons-vue'
+import { Document, Loading, Refresh, Upload } from '@element-plus/icons-vue'
 import { fileApi } from '@/api/file'
 import { kbApi, type DocumentFile } from '@/api/kb'
 import { showApiError } from '@/utils/http'
@@ -11,6 +11,7 @@ import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import type { KbChunkConfigState } from './KbStrategyConfigPanel.vue'
 
@@ -334,36 +335,31 @@ defineExpose({
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="248" fixed="right">
         <template #default="{ row }">
-          <AuthPermission perm="sys:file:download">
-            <el-button
-              size="small"
-              type="primary"
-              link
-              :icon="Document"
-              :disabled="!row.file_object_id"
-              @click="emit('preview-doc', row)"
-            >
-              <!-- 预览原件 -->
-              {{ t('knowledge.base.previewSourceBtn') }}
-            </el-button>
-          </AuthPermission>
-          <el-button
-            size="small"
-            type="primary"
-            link
-            :icon="View"
+          <CudxLinkButton
+            perm="sys:file:download"
+            :icon="Document"
+            :disabled="!row.file_object_id"
+            @click="emit('preview-doc', row)"
+          >
+            <!-- 预览原件 -->
+            {{ t('knowledge.base.previewSourceBtn') }}
+          </CudxLinkButton>
+          <CudxLinkButton
+            preset="view"
             :disabled="row.parse_status !== 'READY' && row.chunk_count <= 0"
             @click="emit('view-chunks', row)"
           >
             <!-- 查看切片 -->
             {{ t('knowledge.base.viewChunksBtn') }}
-          </el-button>
-          <AuthPermission :perm="['kb:delete', 'kb:manage']">
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteDoc(row)">
-              <!-- 删除 -->
-              {{ t('common.delete') }}
-            </el-button>
-          </AuthPermission>
+          </CudxLinkButton>
+          <CudxLinkButton
+            preset="delete"
+            :perm="['kb:delete', 'kb:manage']"
+            @click="handleDeleteDoc(row)"
+          >
+            <!-- 删除 -->
+            {{ t('common.delete') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
 

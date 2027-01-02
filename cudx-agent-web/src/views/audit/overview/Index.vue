@@ -5,8 +5,6 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   CircleCheck,
-  Download,
-  Edit,
   FolderOpened,
   Refresh,
   Setting,
@@ -15,6 +13,7 @@ import {
 import CudxPage from '@/components/CudxPage.vue'
 import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -507,17 +506,14 @@ onMounted(() => {
             <el-table-column :label="t('common.actions')" width="120" fixed="right">
               <template #default="{ row }">
                 <AuthPermission perm="audit:alert:handle">
-                  <el-button
+                  <CudxLinkButton
                     v-if="row.status === 'OPEN' || row.status === 'ACKNOWLEDGED'"
-                    type="primary"
-                    link
-                    size="small"
-                    :icon="Edit"
+                    preset="edit"
                     @click="alertHandleDialogRef?.open(row)"
                   >
                     <!-- 处置 -->
                     {{ t('ops.audit.overview.handleAction') }}
-                  </el-button>
+                  </CudxLinkButton>
                   <span v-else class="muted-text">{{ row.handledBy || '-' }}</span>
                 </AuthPermission>
               </template>
@@ -576,18 +572,15 @@ onMounted(() => {
             <el-table-column :label="t('common.actions')" width="110" fixed="right">
               <template #default="{ row }">
                 <AuthPermission perm="audit:export">
-                  <el-button
+                  <CudxLinkButton
                     v-if="row.status === 'SUCCESS'"
-                    type="primary"
-                    link
-                    size="small"
-                    :icon="Download"
+                    preset="download"
                     :loading="downloadingId === row.id"
                     @click="onDownloadArchive(row)"
                   >
                     <!-- 下载 -->
                     {{ t('ops.audit.overview.downloadArchive') }}
-                  </el-button>
+                  </CudxLinkButton>
                   <span v-else class="muted-text">-</span>
                 </AuthPermission>
               </template>

@@ -22,7 +22,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **路径别名（`@/`）**：跨目录模块导入统一使用 `@/` 别名（指向 `src/`，如 `@/api/*`、`@/components/*`、`@/utils/*`、`@/stores/*`、`@/composables/*`），禁止层层嵌套 `../../` 相对路径；同目录局部子组件或类型文件保留 `./` 相对路径（如 `./Form.vue`、`./types`）。
 - **页面目录**：严格按 `src/views/<模块>/<功能>/Index.vue`（及同目录局部 `Form.vue` / `*Drawer.vue` / `*Dialog.vue`）组织；**禁止**将仅单页使用的局部弹窗/抽屉塞入 `src/components/`。
 - **公共组件命名**：
-  - 平台基础组件以 `Cudx` 为前缀：`CudxPage.vue`、`CudxSplitLayout.vue`、`CudxTable.vue`、`CudxDialog.vue`、`CudxDrawer.vue`、`CudxUpload.vue`、`CudxFilePreview.vue`、`CudxCodeBlock.vue`、`CudxCopyText.vue`（另有 `AuthPermission.vue`、`SidebarMenuItem.vue`）；
+  - 平台基础组件以 `Cudx` 为前缀：`CudxPage.vue`、`CudxSplitLayout.vue`、`CudxTable.vue`、`CudxLinkButton.vue`、`CudxDialog.vue`、`CudxDrawer.vue`、`CudxUpload.vue`、`CudxFilePreview.vue`、`CudxCodeBlock.vue`、`CudxCopyText.vue`（另有 `AuthPermission.vue`、`SidebarMenuItem.vue`）；
   - 跨页通用业务组件以 `Biz` 为前缀：`BizUserSelector.vue`、`BizParticipantSelector.vue`、`BizDictSelect.vue`、`BizDictTag.vue`、`BizDictRadio.vue`、`BizDictCheckBox.vue`、`BizChatFloat.vue`、`BizNotifyBell.vue`。
 - **菜单路由与外链映射**：新增菜单页面必须在 `src/router/viewComponentMap.ts` 注册组件标识，并与 `deploy/postgres/init.sql` 中的 `sys_permission.component` 完全一致；外链菜单支持 `INTERNAL` / `IFRAME` / `EXTERNAL` 三种 `link_type`，外部地址须校验 `http://` / `https://` 协议。
 
@@ -31,7 +31,7 @@ description: CUDX Agent 前端开发规范（Vue 3 / TypeScript / Element Plus /
 - **统一页头容器（`CudxPage`）**：管理类页面必须用 `CudxPage` 包裹（表格页默认不滚动，看板/卡片流页传 `scrollable` / `plain`），禁止重复手写页头样式。
 - **统一数据表格（`CudxTable`）**：
   - 列表页必须复用 `CudxTable`，传入 `request` 与 `query`，分页/树表由组件自动托管；
-  - **操作列按钮硬性要求**：统一使用 `<el-button link size="small" ...>`（禁止 `text` 或实心按钮），且**必须搭配语义化 `@element-plus/icons-vue` `:icon` 属性**（如 `Plus` / `Edit` / `Delete` / `View` / `Key` / `VideoPlay` / `VideoPause` / `Download` / `RefreshRight` 等），按按钮数量预留足够列宽避免换行。
+  - **操作列按钮硬性要求**：统一复用 `<CudxLinkButton>`（底层封装 `link` + `size="small"` + 内置 `perm`/`permMode` 鉴权 + `preset="view|edit|delete|download|create"` 语义预设；非预设操作须传入语义化 `@element-plus/icons-vue` `:icon` 属性，禁止裸写 `<el-button text>` 或实心按钮），按按钮数量预留足够列宽避免换行。
 - **按钮与控件尺寸分级（全站统一基线）**：
   - 全局 `<el-config-provider size="default">`（32px）为唯一基线；页头操作、检索栏查询/重置、工具栏按钮、卡片主操作、弹窗/抽屉底部按钮统一使用默认 `default` 尺寸（**禁止**混用 `size="small"`）；
   - 表格操作列 `link` 按钮统一使用 `size="small"`；

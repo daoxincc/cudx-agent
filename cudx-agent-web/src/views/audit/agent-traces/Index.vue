@@ -10,11 +10,11 @@ import {
   Monitor,
   Refresh,
   Search,
-  View,
   WarningFilled
 } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxCopyText from '@/components/CudxCopyText.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -521,31 +521,27 @@ onMounted(() => {
           <el-table-column :label="t('common.actions')" width="215" fixed="right">
             <template #default="{ row }">
               <!-- 存证详情 -->
-              <el-button type="primary" link size="small" :icon="View" @click="openTurnDetail(row)">
+              <CudxLinkButton preset="view" @click="openTurnDetail(row)">
                 {{ t('ops.audit.agentTraces.evidenceBtn') }}
-              </el-button>
-              <el-button
+              </CudxLinkButton>
+              <CudxLinkButton
                 v-if="row.sessionId"
                 type="success"
-                link
-                size="small"
                 :icon="Connection"
                 @click="openTimeline(row.sessionId)"
               >
                 <!-- 会话回放 -->
                 {{ t('ops.audit.agentTraces.replayBtn') }}
-              </el-button>
-              <el-button
+              </CudxLinkButton>
+              <CudxLinkButton
                 v-if="row.turnId || row.traceId"
                 type="info"
-                link
-                size="small"
                 :icon="Monitor"
                 @click="jumpToTraceExplorer(row.turnId, row.traceId)"
               >
                 <!-- 瀑布 -->
                 {{ t('ops.audit.agentTraces.waterfallBtn') }}
-              </el-button>
+              </CudxLinkButton>
             </template>
           </el-table-column>
         </el-table>
@@ -615,31 +611,27 @@ onMounted(() => {
           <el-table-column :label="t('common.actions')" width="205" fixed="right">
             <template #default="{ row }">
               <!-- 存证详情 -->
-              <el-button type="primary" link size="small" :icon="View" @click="openStepDetail(row)">
+              <CudxLinkButton preset="view" @click="openStepDetail(row)">
                 {{ t('ops.audit.agentTraces.evidenceBtn') }}
-              </el-button>
-              <el-button
+              </CudxLinkButton>
+              <CudxLinkButton
                 v-if="row.sessionId"
                 type="success"
-                link
-                size="small"
                 :icon="Connection"
                 @click="openTimeline(row.sessionId)"
               >
                 <!-- 回放 -->
                 {{ t('ops.audit.agentTraces.replayBtn') }}
-              </el-button>
-              <el-button
+              </CudxLinkButton>
+              <CudxLinkButton
                 v-if="row.turnId || row.traceId"
                 type="info"
-                link
-                size="small"
                 :icon="Monitor"
                 @click="jumpToTraceExplorer(row.turnId, row.traceId)"
               >
                 <!-- 瀑布 -->
                 {{ t('ops.audit.agentTraces.waterfallBtn') }}
-              </el-button>
+              </CudxLinkButton>
             </template>
           </el-table-column>
         </el-table>

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { Check, View } from '@element-plus/icons-vue'
+import { Check } from '@element-plus/icons-vue'
 import type { PromptVersionItem } from '@/api/prompt'
 import { formatDateTime } from '@/utils/date'
-import AuthPermission from '@/components/AuthPermission.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 
 defineProps<{
   versions: PromptVersionItem[]
@@ -41,23 +41,20 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="180">
         <template #default="{ row }">
-          <el-button size="small" type="primary" link :icon="View" @click="emit('load', row)">
+          <CudxLinkButton preset="view" @click="emit('load', row)">
             <!-- 载入编辑 -->
             {{ t('agent.prompts.loadToEditor') }}
-          </el-button>
-          <AuthPermission perm="prompt:manage">
-            <el-button
-              v-if="!row.isPublished"
-              size="small"
-              type="success"
-              link
-              :icon="Check"
-              @click="emit('publish', row)"
-            >
-              <!-- 发布/回滚 -->
-              {{ t('agent.prompts.publishOrRollback') }}
-            </el-button>
-          </AuthPermission>
+          </CudxLinkButton>
+          <CudxLinkButton
+            v-if="!row.isPublished"
+            perm="prompt:manage"
+            type="success"
+            :icon="Check"
+            @click="emit('publish', row)"
+          >
+            <!-- 发布/回滚 -->
+            {{ t('agent.prompts.publishOrRollback') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </el-table>

@@ -4,10 +4,11 @@ import { formatDateTime } from '@/utils/date'
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Download, Refresh, View } from '@element-plus/icons-vue'
+import { Download, Refresh } from '@element-plus/icons-vue'
 import CudxCopyText from '@/components/CudxCopyText.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -199,10 +200,10 @@ const { t } = useI18n()
       <!-- 详情 -->
       <el-table-column :label="t('ops.audit.detail')" width="105" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" link size="small" :icon="View" @click="detailDrawerRef?.open(row)">
+          <CudxLinkButton preset="view" @click="detailDrawerRef?.open(row)">
             <!-- 查看详情 -->
             {{ t('ops.audit.viewDetail') }}
-          </el-button>
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

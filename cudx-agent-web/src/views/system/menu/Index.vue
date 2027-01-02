@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import type { MenuTreeNode } from '@/api/auth'
 import { systemApi } from '@/api/system'
 import { showApiError } from '@/utils/http'
@@ -11,6 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import MenuForm from './Form.vue'
 
@@ -125,27 +126,29 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="250" fixed="right">
         <template #default="{ row }">
-          <AuthPermission v-if="row.permType !== 'BUTTON'" perm="sys:menu:create">
-            <el-button size="small" type="success" link :icon="Plus" @click="formRef?.openCreate(row)">
-              <!-- 新增子项 -->
-              {{ t('system.menu.createChild') }}
-            </el-button>
-          </AuthPermission>
-          <AuthPermission perm="sys:menu:edit">
-            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">
-              <!-- 编辑 -->
-              {{ t('common.edit') }}
-            </el-button>
-          </AuthPermission>
-          <AuthPermission
-            v-if="row.permCode !== 'menu:system' && row.permCode !== 'menu:system:menus'"
-            perm="sys:menu:delete"
+          <CudxLinkButton
+            v-if="row.permType !== 'BUTTON'"
+            type="success"
+            perm="sys:menu:create"
+            :icon="Plus"
+            @click="formRef?.openCreate(row)"
           >
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">
-              <!-- 删除 -->
-              {{ t('common.delete') }}
-            </el-button>
-          </AuthPermission>
+            <!-- 新增子项 -->
+            {{ t('system.menu.createChild') }}
+          </CudxLinkButton>
+          <CudxLinkButton preset="edit" perm="sys:menu:edit" @click="formRef?.openEdit(row)">
+            <!-- 编辑 -->
+            {{ t('common.edit') }}
+          </CudxLinkButton>
+          <CudxLinkButton
+            v-if="row.permCode !== 'menu:system' && row.permCode !== 'menu:system:menus'"
+            preset="delete"
+            perm="sys:menu:delete"
+            @click="handleDelete(row)"
+          >
+            <!-- 删除 -->
+            {{ t('common.delete') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

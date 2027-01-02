@@ -2,12 +2,13 @@
 import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode } from '@/api/system'
 import { showApiError } from '@/utils/http'
 import { withFallback } from '@/utils/errorLog'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import OrgForm from './Form.vue'
@@ -148,18 +149,12 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="245" fixed="right">
         <template #default="{ row }">
-          <AuthPermission perm="sys:org:create">
-            <!-- 新增下级 -->
-            <el-button size="small" type="success" link :icon="Plus" @click="formRef?.openCreate(row)">{{ t('system.org.createChild') }}</el-button>
-          </AuthPermission>
-          <AuthPermission perm="sys:org:edit">
-            <!-- 编辑 -->
-            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">{{ t('common.edit') }}</el-button>
-          </AuthPermission>
-          <AuthPermission perm="sys:org:delete">
-            <!-- 删除 -->
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
-          </AuthPermission>
+          <!-- 新增下级 -->
+          <CudxLinkButton type="success" perm="sys:org:create" :icon="Plus" @click="formRef?.openCreate(row)">{{ t('system.org.createChild') }}</CudxLinkButton>
+          <!-- 编辑 -->
+          <CudxLinkButton preset="edit" perm="sys:org:edit" @click="formRef?.openEdit(row)">{{ t('common.edit') }}</CudxLinkButton>
+          <!-- 删除 -->
+          <CudxLinkButton preset="delete" perm="sys:org:delete" @click="handleDelete(row)">{{ t('common.delete') }}</CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

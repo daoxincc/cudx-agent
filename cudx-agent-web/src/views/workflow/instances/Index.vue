@@ -2,12 +2,13 @@
 import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CircleClose, Refresh, RefreshRight, View } from '@element-plus/icons-vue'
+import { CircleClose, Refresh, RefreshRight } from '@element-plus/icons-vue'
 import { workflowApi, type WorkflowInstance } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import InstanceDetailDrawer from '@/views/workflow/tasks/InstanceDetailDrawer.vue'
@@ -138,30 +139,29 @@ async function handleTerminate(row: WorkflowInstance) {
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="180" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="primary" link :icon="View" @click="detailRef?.open(row.id)">
+          <CudxLinkButton preset="view" @click="detailRef?.open(row.id)">
             <!-- 轨迹详情 -->
             {{ t('workflow.instances.traceDetail') }}
-          </el-button>
-          <el-button
+          </CudxLinkButton>
+          <CudxLinkButton
             v-if="row.status === 'FAILED'"
-            size="small"
             type="warning"
-            link
             :icon="RefreshRight"
             @click="handleRetry(row)"
           >
             <!-- 重试 -->
             {{ t('workflow.instances.retry') }}
-          </el-button>
-          <AuthPermission
+          </CudxLinkButton>
+          <CudxLinkButton
             v-if="row.status === 'RUNNING' || row.status === 'WAITING_HUMAN'"
+            type="danger"
             perm="wf:instance:terminate"
+            :icon="CircleClose"
+            @click="handleTerminate(row)"
           >
-            <el-button size="small" type="danger" link :icon="CircleClose" @click="handleTerminate(row)">
-              <!-- 终止 -->
-              {{ t('workflow.instances.terminate') }}
-            </el-button>
-          </AuthPermission>
+            <!-- 终止 -->
+            {{ t('workflow.instances.terminate') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

@@ -4,9 +4,10 @@ import { formatDateTime } from '@/utils/date'
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CircleClose, Delete, Refresh, View } from '@element-plus/icons-vue'
+import { CircleClose, Delete, Refresh } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -183,20 +184,17 @@ const { t } = useI18n()
       <el-table-column :label="t('common.actions')" width="150" fixed="right">
         <template #default="{ row }">
           <!-- 详情 -->
-          <el-button link size="small" type="primary" :icon="View" @click="detailDrawerRef?.open(row)">{{ t('ops.jobs.logs.actionDetail') }}</el-button>
-          <AuthPermission perm="job:log:kill">
-            <el-button
-              v-if="row.handleStatus === 'RUNNING' || row.handleStatus === 'WAITING'"
-              link
-              size="small"
-              type="danger"
-              :icon="CircleClose"
-              @click="onKill(row)"
-            >
-              <!-- 终止 -->
-              {{ t('ops.jobs.logs.actionKill') }}
-            </el-button>
-          </AuthPermission>
+          <CudxLinkButton preset="view" @click="detailDrawerRef?.open(row)">{{ t('ops.jobs.logs.actionDetail') }}</CudxLinkButton>
+          <CudxLinkButton
+            v-if="row.handleStatus === 'RUNNING' || row.handleStatus === 'WAITING'"
+            perm="job:log:kill"
+            type="danger"
+            :icon="CircleClose"
+            @click="onKill(row)"
+          >
+            <!-- 终止 -->
+            {{ t('ops.jobs.logs.actionKill') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

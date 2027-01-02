@@ -2,13 +2,14 @@
 import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, RefreshRight, View } from '@element-plus/icons-vue'
+import { Refresh, RefreshRight } from '@element-plus/icons-vue'
 import { integrationApi, type IntegrationInvokeLog } from '@/api/integration'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import CudxCodeBlock from '@/components/CudxCodeBlock.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -180,23 +181,20 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="150" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="primary" link :icon="View" @click="openDetail(row)">
+          <CudxLinkButton preset="view" @click="openDetail(row)">
             <!-- 报文详情 -->
             {{ t('system.integrationLogs.viewDetail') }}
-          </el-button>
-          <AuthPermission perm="integration:log:retry">
-            <el-button
-              size="small"
-              type="warning"
-              link
-              :icon="RefreshRight"
-              :loading="retryingId === row.id"
-              @click="handleRetry(row)"
-            >
-              <!-- 重放 -->
-              {{ t('system.integrationLogs.retry') }}
-            </el-button>
-          </AuthPermission>
+          </CudxLinkButton>
+          <CudxLinkButton
+            type="warning"
+            perm="integration:log:retry"
+            :icon="RefreshRight"
+            :loading="retryingId === row.id"
+            @click="handleRetry(row)"
+          >
+            <!-- 重放 -->
+            {{ t('system.integrationLogs.retry') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

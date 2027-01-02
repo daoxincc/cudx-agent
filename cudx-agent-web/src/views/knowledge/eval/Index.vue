@@ -13,10 +13,10 @@ import {
   Switch,
   Upload,
   VideoPause,
-  VideoPlay,
-  View
+  VideoPlay
 } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
@@ -559,10 +559,10 @@ onMounted(() => {
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="120" fixed="right" align="center">
         <template #default="{ row }">
-          <el-button link size="small" type="primary" :icon="View" @click="openResultDetail(row.id)">
+          <CudxLinkButton preset="view" @click="openResultDetail(row.id)">
             <!-- 归因透视 -->
             {{ t('knowledge.eval.inspectAttributionBtn') }}
-          </el-button>
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

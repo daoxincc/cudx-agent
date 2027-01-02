@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Check, Document, RefreshLeft } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
@@ -281,18 +282,15 @@ async function handleSaveReview() {
                   <div class="doc-cell">
                     <div class="doc-head-row">
                       <div class="doc-name" :title="row.docName || ''">{{ row.docName || '-' }}</div>
-                      <el-button
+                      <CudxLinkButton
                         v-if="row.docId"
                         class="doc-chunk-btn"
-                        link
-                        size="small"
-                        type="primary"
                         :icon="Document"
                         @click="openDocChunks(row.docId, row.docName, row.chunkId)"
                       >
                         <!-- 查看切片 -->
                         {{ t('knowledge.base.viewChunksBtn') }}
-                      </el-button>
+                      </CudxLinkButton>
                     </div>
                     <div class="doc-snippet">{{ row.snippet }}</div>
                   </div>
@@ -336,39 +334,33 @@ async function handleSaveReview() {
                       {{ getEffectiveLabel(row) === 1 ? t('knowledge.eval.positiveLabel') : t('knowledge.eval.negativeLabel') }}
                     </el-tag>
                     <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
-                      <el-button
+                      <CudxLinkButton
                         v-if="getEffectiveLabel(row) === 0"
-                        link
-                        size="small"
                         type="success"
                         :icon="Check"
                         @click="toggleRelevance(row, 1)"
                       >
                         <!-- 标正例 -->
                         {{ t('knowledge.eval.markPositiveBtn') }}
-                      </el-button>
-                      <el-button
+                      </CudxLinkButton>
+                      <CudxLinkButton
                         v-else
-                        link
-                        size="small"
                         type="warning"
                         :icon="RefreshLeft"
                         @click="toggleRelevance(row, 0)"
                       >
                         <!-- 标负例 -->
                         {{ t('knowledge.eval.markNegativeBtn') }}
-                      </el-button>
-                      <el-button
+                      </CudxLinkButton>
+                      <CudxLinkButton
                         v-if="row.humanRelevanceLabel !== null || isModified(row)"
-                        link
-                        size="small"
                         type="info"
                         :icon="RefreshLeft"
                         @click="resetLabel(row)"
                       >
                         <!-- 还原 -->
                         {{ t('knowledge.eval.restoreLabelBtn') }}
-                      </el-button>
+                      </CudxLinkButton>
                     </AuthPermission>
                   </div>
                 </template>

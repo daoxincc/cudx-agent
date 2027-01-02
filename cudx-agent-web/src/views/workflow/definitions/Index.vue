@@ -2,11 +2,12 @@
 import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Connection, Delete, Edit, Plus, Refresh, Upload, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { Connection, Plus, Refresh, Upload, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { workflowApi, type WorkflowDefinition } from '@/api/workflow'
 import { showApiError } from '@/utils/http'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import DefinitionForm from './Form.vue'
@@ -153,42 +154,32 @@ async function handleDelete(row: WorkflowDefinition) {
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="350" fixed="right">
         <template #default="{ row }">
-          <AuthPermission perm="wf:def:edit">
-            <el-button size="small" type="primary" link :icon="Connection" @click="designerRef?.open(row)">
-              <!-- 设计画布 -->
-              {{ t('workflow.definitions.designCanvas') }}
-            </el-button>
-          </AuthPermission>
-          <AuthPermission perm="wf:def:publish">
-            <el-button size="small" type="success" link :icon="Upload" @click="handlePublish(row)">
-              <!-- 发布 -->
-              {{ t('workflow.definitions.publish') }}
-            </el-button>
-          </AuthPermission>
-          <AuthPermission perm="wf:def:edit">
-            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">
-              <!-- 编辑 -->
-              {{ t('common.edit') }}
-            </el-button>
-          </AuthPermission>
-          <AuthPermission v-if="row.currentVersion > 0" perm="wf:def:edit">
-            <el-button
-              size="small"
-              :type="row.status === 'PUBLISHED' ? 'warning' : 'success'"
-              link
-              :icon="row.status === 'PUBLISHED' ? VideoPause : VideoPlay"
-              @click="handleToggleStatus(row)"
-            >
-              <!-- 停用 / 启用 -->
-              {{ row.status === 'PUBLISHED' ? t('workflow.definitions.disable') : t('workflow.definitions.enable') }}
-            </el-button>
-          </AuthPermission>
-          <AuthPermission perm="wf:def:delete">
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">
-              <!-- 删除 -->
-              {{ t('common.delete') }}
-            </el-button>
-          </AuthPermission>
+          <CudxLinkButton perm="wf:def:edit" :icon="Connection" @click="designerRef?.open(row)">
+            <!-- 设计画布 -->
+            {{ t('workflow.definitions.designCanvas') }}
+          </CudxLinkButton>
+          <CudxLinkButton type="success" perm="wf:def:publish" :icon="Upload" @click="handlePublish(row)">
+            <!-- 发布 -->
+            {{ t('workflow.definitions.publish') }}
+          </CudxLinkButton>
+          <CudxLinkButton preset="edit" perm="wf:def:edit" @click="formRef?.openEdit(row)">
+            <!-- 编辑 -->
+            {{ t('common.edit') }}
+          </CudxLinkButton>
+          <CudxLinkButton
+            v-if="row.currentVersion > 0"
+            :type="row.status === 'PUBLISHED' ? 'warning' : 'success'"
+            perm="wf:def:edit"
+            :icon="row.status === 'PUBLISHED' ? VideoPause : VideoPlay"
+            @click="handleToggleStatus(row)"
+          >
+            <!-- 停用 / 启用 -->
+            {{ row.status === 'PUBLISHED' ? t('workflow.definitions.disable') : t('workflow.definitions.enable') }}
+          </CudxLinkButton>
+          <CudxLinkButton preset="delete" perm="wf:def:delete" @click="handleDelete(row)">
+            <!-- 删除 -->
+            {{ t('common.delete') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

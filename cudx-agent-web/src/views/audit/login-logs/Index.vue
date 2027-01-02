@@ -3,9 +3,10 @@ import { useI18n } from 'vue-i18n'
 import { reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Download, Refresh, Search, Setting, View } from '@element-plus/icons-vue'
+import { Download, Refresh, Search, Setting } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -215,16 +216,10 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="95" fixed="right" align="center">
         <template #default="{ row }">
-          <el-button
-            type="primary"
-            link
-            size="small"
-            :icon="View"
-            @click="detailDrawerRef?.open(row)"
-          >
+          <CudxLinkButton preset="view" @click="detailDrawerRef?.open(row)">
             <!-- 详情 -->
             {{ t('ops.audit.detail') }}
-          </el-button>
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

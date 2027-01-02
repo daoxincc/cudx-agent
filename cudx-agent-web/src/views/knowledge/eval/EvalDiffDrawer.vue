@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { View } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import { ragEvalApi, type EvalDiffResponse, type RagEvalRun } from '@/api/ragEval'
 import { showApiError } from '@/utils/http'
@@ -216,14 +216,14 @@ function fmtDelta(target?: number | null, base?: number | null): string {
           <!-- 操作 -->
           <el-table-column :label="t('common.actions')" width="170" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button link size="small" type="primary" :icon="View" @click="emit('inspect-result', row.baseResultId)">
+              <CudxLinkButton preset="view" @click="emit('inspect-result', row.baseResultId)">
                 <!-- 看 A -->
                 {{ t('knowledge.eval.inspectABtn') }}
-              </el-button>
-              <el-button link size="small" type="primary" :icon="View" @click="emit('inspect-result', row.targetResultId)">
+              </CudxLinkButton>
+              <CudxLinkButton preset="view" @click="emit('inspect-result', row.targetResultId)">
                 <!-- 看 B -->
                 {{ t('knowledge.eval.inspectBBtn') }}
-              </el-button>
+              </CudxLinkButton>
             </template>
           </el-table-column>
         </el-table>

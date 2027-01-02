@@ -6,6 +6,7 @@ import type { SkillSummary } from '@/api/skills'
 import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import CudxTable from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 
 const props = defineProps<{
   skills: SkillSummary[]
@@ -224,26 +225,14 @@ function formatSkillTime(ts?: number | null): string {
         <!-- 操作 -->
         <el-table-column :label="t('common.actions')" width="210" fixed="right">
           <template #default="{ row }">
-            <el-button
-              size="small"
-              type="primary"
-              link
-              :icon="View"
-              @click="emit('view-detail', row.name)"
-            >
+            <CudxLinkButton preset="view" @click="emit('view-detail', row.name)">
               <!-- 查看规范 -->
               {{ t('agent.skills.viewSpec') }}
-            </el-button>
-            <el-button
-              size="small"
-              type="success"
-              link
-              :icon="ChatDotRound"
-              @click="emit('use-in-chat', row.name)"
-            >
+            </CudxLinkButton>
+            <CudxLinkButton type="success" :icon="ChatDotRound" @click="emit('use-in-chat', row.name)">
               <!-- 对话中使用 -->
               {{ t('agent.skills.useInChatShort') }}
-            </el-button>
+            </CudxLinkButton>
           </template>
         </el-table-column>
 

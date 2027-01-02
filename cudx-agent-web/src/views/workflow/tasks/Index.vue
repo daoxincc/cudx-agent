@@ -16,6 +16,7 @@ import { formatDateTime } from '@/utils/date'
 import { getWorkflowStatusLabel, getWorkflowStatusTagType } from '@/utils/workflowStatus'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import InstanceDetailDrawer from './InstanceDetailDrawer.vue'
 
@@ -220,16 +221,13 @@ async function handleWithdraw(row: WorkflowInstance) {
         <!-- 操作 -->
         <el-table-column :label="t('common.actions')" width="140" fixed="right">
           <template #default="{ row }">
-            <el-button
-              size="small"
-              type="primary"
-              link
+            <CudxLinkButton
               :icon="row.status === 'PENDING' ? Check : View"
               @click="detailRef?.open(row.instanceId, row)"
             >
               <!-- 审批办理 / 查看详情 -->
               {{ row.status === 'PENDING' ? t('workflow.tasks.handleApproval') : t('workflow.tasks.viewDetail') }}
-            </el-button>
+            </CudxLinkButton>
           </template>
         </el-table-column>
       </CudxTable>
@@ -265,21 +263,19 @@ async function handleWithdraw(row: WorkflowInstance) {
         <!-- 操作 -->
         <el-table-column :label="t('common.actions')" width="180" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link :icon="View" @click="detailRef?.open(row.id)">
+            <CudxLinkButton preset="view" @click="detailRef?.open(row.id)">
               <!-- 查看进度 -->
               {{ t('workflow.tasks.viewProgress') }}
-            </el-button>
-            <el-button
+            </CudxLinkButton>
+            <CudxLinkButton
               v-if="row.status === 'RUNNING' || row.status === 'WAITING_HUMAN'"
-              size="small"
               type="danger"
-              link
               :icon="CircleClose"
               @click="handleWithdraw(row)"
             >
               <!-- 撤回 -->
               {{ t('workflow.tasks.withdraw') }}
-            </el-button>
+            </CudxLinkButton>
           </template>
         </el-table-column>
       </CudxTable>
@@ -317,10 +313,10 @@ async function handleWithdraw(row: WorkflowInstance) {
         <!-- 操作 -->
         <el-table-column :label="t('common.actions')" width="140" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link :icon="View" @click="handleOpenCcDetail(row)">
+            <CudxLinkButton preset="view" @click="handleOpenCcDetail(row)">
               <!-- 查看详情 -->
               {{ t('workflow.tasks.viewDetail') }}
-            </el-button>
+            </CudxLinkButton>
           </template>
         </el-table-column>
       </CudxTable>

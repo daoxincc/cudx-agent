@@ -2,9 +2,10 @@
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { DataAnalysis, Refresh, Search, View } from '@element-plus/icons-vue'
+import { DataAnalysis, Refresh, Search } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxCopyText from '@/components/CudxCopyText.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -320,10 +321,10 @@ onMounted(() => {
         <!-- 操作 -->
         <el-table-column :label="t('common.actions')" width="110" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link size="small" type="primary" :icon="View" @click="openDetail(row)">
+            <CudxLinkButton preset="view" @click="openDetail(row)">
               <!-- 瀑布分析 -->
               {{ t('trace.waterfallAction') }}
-            </el-button>
+            </CudxLinkButton>
           </template>
         </el-table-column>
       </CudxTable>

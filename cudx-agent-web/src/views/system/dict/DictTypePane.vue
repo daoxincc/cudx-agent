@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Delete, Edit, Plus, Search } from '@element-plus/icons-vue'
+import { Plus, Search } from '@element-plus/icons-vue'
 import { dictApi, type DictTypeItem } from '@/api/dict'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 
@@ -138,25 +139,19 @@ defineExpose({ reload, removeAndReload, loading })
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="120" align="right">
         <template #default="{ row }">
-          <AuthPermission perm="sys:dict:edit">
-            <el-button link type="primary" size="small" :icon="Edit" @click.stop="emit('edit', row)">
-              <!-- 编辑 -->
-              {{ t('common.edit') }}
-            </el-button>
-          </AuthPermission>
-          <AuthPermission perm="sys:dict:delete">
-            <el-button
-              link
-              type="danger"
-              size="small"
-              :icon="Delete"
-              :disabled="row.systemBuiltIn"
-              @click.stop="emit('delete', row)"
-            >
-              <!-- 删除 -->
-              {{ t('common.delete') }}
-            </el-button>
-          </AuthPermission>
+          <CudxLinkButton preset="edit" perm="sys:dict:edit" @click.stop="emit('edit', row)">
+            <!-- 编辑 -->
+            {{ t('common.edit') }}
+          </CudxLinkButton>
+          <CudxLinkButton
+            preset="delete"
+            perm="sys:dict:delete"
+            :disabled="row.systemBuiltIn"
+            @click.stop="emit('delete', row)"
+          >
+            <!-- 删除 -->
+            {{ t('common.delete') }}
+          </CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

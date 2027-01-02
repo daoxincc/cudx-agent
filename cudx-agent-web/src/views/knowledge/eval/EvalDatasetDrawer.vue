@@ -2,9 +2,10 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Plus, Upload } from '@element-plus/icons-vue'
+import { Plus, Upload } from '@element-plus/icons-vue'
 import CudxDrawer from '@/components/CudxDrawer.vue'
 import CudxDialog from '@/components/CudxDialog.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import { ragEvalApi, type RagEvalDataset, type RagEvalQueryItem } from '@/api/ragEval'
@@ -246,12 +247,14 @@ defineExpose({
           <!-- 操作 -->
           <el-table-column :label="t('common.actions')" width="90" fixed="right" align="center">
             <template #default="{ row }">
-              <AuthPermission :perm="['kb:eval:manage', 'kb:manage']">
-                <el-button link size="small" type="danger" :icon="Delete" @click="handleDeleteQuery(row)">
-                  <!-- 删除 -->
-                  {{ t('common.delete') }}
-                </el-button>
-              </AuthPermission>
+              <CudxLinkButton
+                preset="delete"
+                :perm="['kb:eval:manage', 'kb:manage']"
+                @click="handleDeleteQuery(row)"
+              >
+                <!-- 删除 -->
+                {{ t('common.delete') }}
+              </CudxLinkButton>
             </template>
           </el-table-column>
         </CudxTable>

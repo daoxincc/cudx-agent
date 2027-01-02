@@ -2,7 +2,6 @@
 import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit } from '@element-plus/icons-vue'
 import { systemApi, type OrgTreeNode, type RoleItem, type SystemUserItem } from '@/api/system'
 import { showApiError } from '@/utils/http'
 import { logWarn, withFallback } from '@/utils/errorLog'
@@ -10,6 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import UserForm from './Form.vue'
@@ -197,14 +197,10 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="160" fixed="right">
         <template #default="{ row }">
-          <AuthPermission perm="sys:user:edit">
-            <!-- 编辑 -->
-            <el-button size="small" type="primary" link :icon="Edit" @click="formRef?.openEdit(row)">{{ t('common.edit') }}</el-button>
-          </AuthPermission>
-          <AuthPermission v-if="row.username !== 'admin'" perm="sys:user:delete">
-            <!-- 删除 -->
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteUser(row)">{{ t('common.delete') }}</el-button>
-          </AuthPermission>
+          <!-- 编辑 -->
+          <CudxLinkButton preset="edit" perm="sys:user:edit" @click="formRef?.openEdit(row)">{{ t('common.edit') }}</CudxLinkButton>
+          <!-- 删除 -->
+          <CudxLinkButton v-if="row.username !== 'admin'" preset="delete" perm="sys:user:delete" @click="handleDeleteUser(row)">{{ t('common.delete') }}</CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

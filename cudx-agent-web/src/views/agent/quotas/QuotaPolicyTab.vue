@@ -2,11 +2,12 @@
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Refresh } from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { quotaApi, type QuotaScopeType, type TokenQuotaPolicy } from '@/api/quota'
 import { formatDateTime } from '@/utils/date'
 import { showApiError } from '@/utils/http'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -150,13 +151,13 @@ defineExpose({ reload })
         <template #default="{ row }">
           <AuthPermission perm="ai:quota:manage">
             <!-- 编辑 -->
-            <el-button size="small" type="primary" link :icon="Edit" @click="emit('edit', row)">{{ t('common.edit') }}</el-button>
-            <el-button size="small" type="warning" link :icon="Refresh" @click="handleToggleStatus(row)">
+            <CudxLinkButton preset="edit" @click="emit('edit', row)">{{ t('common.edit') }}</CudxLinkButton>
+            <CudxLinkButton type="warning" :icon="Refresh" @click="handleToggleStatus(row)">
               <!-- 停用 / 启用 -->
               {{ row.status === 'ACTIVE' ? t('agent.quotas.disable') : t('agent.quotas.enable') }}
-            </el-button>
+            </CudxLinkButton>
             <!-- 删除 -->
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+            <CudxLinkButton preset="delete" @click="handleDelete(row)">{{ t('common.delete') }}</CudxLinkButton>
           </AuthPermission>
         </template>
       </el-table-column>

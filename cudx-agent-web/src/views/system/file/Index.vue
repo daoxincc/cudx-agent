@@ -2,13 +2,14 @@
 import { useI18n } from 'vue-i18n'
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Download, Refresh, Upload, View } from '@element-plus/icons-vue'
+import { Refresh, Upload } from '@element-plus/icons-vue'
 import { fileApi, type FileAccessLevel, type FileObjectItem } from '@/api/file'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import CudxFilePreview from '@/components/CudxFilePreview.vue'
@@ -174,33 +175,25 @@ const { t } = useI18n()
       <el-table-column :label="t('common.actions')" width="230" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="sys:file:download">
-            <el-button
-              link
-              size="small"
-              type="primary"
-              :icon="View"
+            <CudxLinkButton
+              preset="view"
               :disabled="row.uploadStatus !== 'READY'"
               @click="filePreviewRef?.open(row)"
             >
               <!-- 预览 -->
               {{ t('system.file.preview') }}
-            </el-button>
-            <el-button
-              link
-              size="small"
-              type="primary"
-              :icon="Download"
+            </CudxLinkButton>
+            <CudxLinkButton
+              preset="download"
               :disabled="row.uploadStatus !== 'READY'"
               @click="handleDownload(row)"
             >
               <!-- 下载 -->
               {{ t('common.download') }}
-            </el-button>
+            </CudxLinkButton>
           </AuthPermission>
-          <AuthPermission perm="sys:file:delete">
-            <!-- 删除 -->
-            <el-button link size="small" type="danger" :icon="Delete" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
-          </AuthPermission>
+          <!-- 删除 -->
+          <CudxLinkButton preset="delete" perm="sys:file:delete" @click="handleDelete(row)">{{ t('common.delete') }}</CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

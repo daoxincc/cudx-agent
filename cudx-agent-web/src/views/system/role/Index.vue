@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Key } from '@element-plus/icons-vue'
+import { Key } from '@element-plus/icons-vue'
 import { systemApi, type PermissionItem, type RoleItem } from '@/api/system'
 import { showApiError } from '@/utils/http'
 import { logWarn, withFallback } from '@/utils/errorLog'
@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { registerDynamicRoutes } from '@/router'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import RoleForm from './Form.vue'
 import RoleAuthForm from './AuthForm.vue'
@@ -167,14 +168,16 @@ onMounted(loadPermissions)
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="185" fixed="right">
         <template #default="{ row }">
-          <AuthPermission :perm="['sys:role:edit', 'sys:role:auth', 'sys:role:manage', 'sys:skill:grant']">
-            <!-- 编辑授权 -->
-            <el-button size="small" type="primary" link :icon="Key" @click="authFormRef?.open(row)">{{ t('system.role.editAuth') }}</el-button>
-          </AuthPermission>
-          <AuthPermission v-if="!row.isAdmin" perm="sys:role:delete">
-            <!-- 删除 -->
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteRole(row)">{{ t('common.delete') }}</el-button>
-          </AuthPermission>
+          <!-- 编辑授权 -->
+          <CudxLinkButton
+            :perm="['sys:role:edit', 'sys:role:auth', 'sys:role:manage', 'sys:skill:grant']"
+            :icon="Key"
+            @click="authFormRef?.open(row)"
+          >
+            {{ t('system.role.editAuth') }}
+          </CudxLinkButton>
+          <!-- 删除 -->
+          <CudxLinkButton v-if="!row.isAdmin" preset="delete" perm="sys:role:delete" @click="handleDeleteRole(row)">{{ t('common.delete') }}</CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

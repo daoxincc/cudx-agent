@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import {
   integrationApi,
   type IntegrationEndpoint,
@@ -13,6 +13,7 @@ import { formatDateTime } from '@/utils/date'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxSplitLayout from '@/components/CudxSplitLayout.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
 import SystemSidebar from './SystemSidebar.vue'
@@ -273,39 +274,24 @@ const { t } = useI18n()
           <!-- 操作 -->
           <el-table-column :label="t('common.actions')" width="210" fixed="right">
             <template #default="{ row }">
-              <AuthPermission perm="integration:endpoint:debug">
-                <el-button
-                  size="small"
-                  type="success"
-                  link
-                  :icon="VideoPlay"
-                  @click="debugDrawerRef?.open(row)"
-                >
-                  <!-- 调试 -->
-                  {{ t('system.integration.debug') }}
-                </el-button>
-              </AuthPermission>
+              <CudxLinkButton
+                type="success"
+                perm="integration:endpoint:debug"
+                :icon="VideoPlay"
+                @click="debugDrawerRef?.open(row)"
+              >
+                <!-- 调试 -->
+                {{ t('system.integration.debug') }}
+              </CudxLinkButton>
               <AuthPermission perm="integration:endpoint:manage">
-                <el-button
-                  size="small"
-                  type="primary"
-                  link
-                  :icon="Edit"
-                  @click="endpointFormRef?.openEdit(row)"
-                >
+                <CudxLinkButton preset="edit" @click="endpointFormRef?.openEdit(row)">
                   <!-- 编辑 -->
                   {{ t('common.edit') }}
-                </el-button>
-                <el-button
-                  size="small"
-                  type="danger"
-                  link
-                  :icon="Delete"
-                  @click="handleDeleteEndpoint(row)"
-                >
+                </CudxLinkButton>
+                <CudxLinkButton preset="delete" @click="handleDeleteEndpoint(row)">
                   <!-- 删除 -->
                   {{ t('common.delete') }}
-                </el-button>
+                </CudxLinkButton>
               </AuthPermission>
             </template>
           </el-table-column>

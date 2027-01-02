@@ -6,9 +6,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   CaretRight,
-  Delete,
   Document,
-  Edit,
   Plus,
   Refresh,
   VideoPause,
@@ -16,6 +14,7 @@ import {
 } from '@element-plus/icons-vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable, { type CudxTableInstance } from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -250,32 +249,31 @@ const { t } = useI18n()
       <!-- 操作 -->
       <el-table-column :label="t('common.actions')" width="260" fixed="right">
         <template #default="{ row }">
-          <AuthPermission v-if="canUseJobHandler(row.handlerName)" perm="job:info:trigger">
-            <!-- 执行 -->
-            <el-button link size="small" type="primary" :icon="CaretRight" @click="triggerDialogRef?.open(row)">{{ t('ops.jobs.list.actionTrigger') }}</el-button>
-          </AuthPermission>
-          <AuthPermission v-if="row.status === 1 || canUseJobHandler(row.handlerName)" perm="job:info:toggle">
-            <el-button
-              link
-              size="small"
-              :type="row.status === 1 ? 'warning' : 'success'"
-              :icon="row.status === 1 ? VideoPause : VideoPlay"
-              @click="onToggleStatus(row)"
-            >
-              <!-- 暂停 / 启动 -->
-              {{ row.status === 1 ? t('ops.jobs.list.actionPause') : t('ops.jobs.list.actionStart') }}
-            </el-button>
-          </AuthPermission>
+          <!-- 执行 -->
+          <CudxLinkButton
+            v-if="canUseJobHandler(row.handlerName)"
+            perm="job:info:trigger"
+            :icon="CaretRight"
+            @click="triggerDialogRef?.open(row)"
+          >
+            {{ t('ops.jobs.list.actionTrigger') }}
+          </CudxLinkButton>
+          <CudxLinkButton
+            v-if="row.status === 1 || canUseJobHandler(row.handlerName)"
+            perm="job:info:toggle"
+            :type="row.status === 1 ? 'warning' : 'success'"
+            :icon="row.status === 1 ? VideoPause : VideoPlay"
+            @click="onToggleStatus(row)"
+          >
+            <!-- 暂停 / 启动 -->
+            {{ row.status === 1 ? t('ops.jobs.list.actionPause') : t('ops.jobs.list.actionStart') }}
+          </CudxLinkButton>
           <!-- 日志 -->
-          <el-button link size="small" type="info" :icon="Document" @click="jumpToLogs(row)">{{ t('ops.jobs.list.actionLogs') }}</el-button>
-          <AuthPermission perm="job:info:update">
-            <!-- 编辑 -->
-            <el-button link size="small" type="primary" :icon="Edit" @click="formDrawerRef?.openEdit(row)">{{ t('common.edit') }}</el-button>
-          </AuthPermission>
-          <AuthPermission perm="job:info:delete">
-            <!-- 删除 -->
-            <el-button link size="small" type="danger" :icon="Delete" @click="onDelete(row)">{{ t('common.delete') }}</el-button>
-          </AuthPermission>
+          <CudxLinkButton type="info" :icon="Document" @click="jumpToLogs(row)">{{ t('ops.jobs.list.actionLogs') }}</CudxLinkButton>
+          <!-- 编辑 -->
+          <CudxLinkButton perm="job:info:update" preset="edit" @click="formDrawerRef?.openEdit(row)">{{ t('common.edit') }}</CudxLinkButton>
+          <!-- 删除 -->
+          <CudxLinkButton perm="job:info:delete" preset="delete" @click="onDelete(row)">{{ t('common.delete') }}</CudxLinkButton>
         </template>
       </el-table-column>
     </CudxTable>

@@ -2,13 +2,14 @@
 import { useI18n } from 'vue-i18n'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { Plus, Refresh, Setting } from '@element-plus/icons-vue'
 import { agentAppApi, type AgentAppItem } from '@/api/agentApp'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import AuthPermission from '@/components/AuthPermission.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxDialog from '@/components/CudxDialog.vue'
 import BizDictSelect from '@/components/BizDictSelect.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
@@ -180,18 +181,18 @@ onMounted(loadApps)
       <el-table-column :label="t('common.actions')" width="240" fixed="right">
         <template #default="{ row }">
           <AuthPermission perm="agent:manage">
-            <el-button size="small" type="primary" link :icon="Setting" @click="configDrawerRef?.open(row.id)">
+            <CudxLinkButton :icon="Setting" @click="configDrawerRef?.open(row.id)">
               <!-- 编排配置 -->
               {{ t('agent.apps.orchestrateConfig') }}
-            </el-button>
-            <el-button size="small" type="primary" link :icon="Edit" @click="openEdit(row)">
+            </CudxLinkButton>
+            <CudxLinkButton preset="edit" @click="openEdit(row)">
               <!-- 编辑 -->
               {{ t('common.edit') }}
-            </el-button>
-            <el-button size="small" type="danger" link :icon="Delete" @click="handleDelete(row)">
+            </CudxLinkButton>
+            <CudxLinkButton preset="delete" @click="handleDelete(row)">
               <!-- 删除 -->
               {{ t('common.delete') }}
-            </el-button>
+            </CudxLinkButton>
           </AuthPermission>
         </template>
       </el-table-column>

@@ -2,13 +2,14 @@
 import { useI18n } from 'vue-i18n'
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Connection, Delete, Edit, Plus, Refresh, Star } from '@element-plus/icons-vue'
+import { Connection, Plus, Refresh, Star } from '@element-plus/icons-vue'
 import { modelApi, type ModelDefinition, type ModelProvider } from '@/api/model'
 import { showApiError } from '@/utils/http'
 import { formatDateTime } from '@/utils/date'
 import { useAuthStore } from '@/stores/auth'
 import AuthPermission from '@/components/AuthPermission.vue'
 import BizDictTag from '@/components/BizDictTag.vue'
+import CudxLinkButton from '@/components/CudxLinkButton.vue'
 import CudxPage from '@/components/CudxPage.vue'
 import CudxTable from '@/components/CudxTable.vue'
 import ProviderForm from './ProviderForm.vue'
@@ -214,35 +215,30 @@ onMounted(loadData)
         <el-table-column :label="t('common.actions')" width="290" fixed="right">
           <template #default="{ row }">
             <AuthPermission perm="model:manage">
-              <el-button
-                size="small"
-                type="primary"
-                link
+              <CudxLinkButton
                 :icon="Connection"
                 :loading="testingId === row.id"
                 @click="handleTestProvider(row)"
               >
                 <!-- 连通测试 -->
                 {{ t('agent.model.testConnection') }}
-              </el-button>
-              <el-button
-                size="small"
+              </CudxLinkButton>
+              <CudxLinkButton
                 type="success"
-                link
                 :icon="Refresh"
                 @click="handleOpenSyncModels(row)"
               >
                 <!-- 同步模型 -->
                 {{ t('agent.model.syncModels') }}
-              </el-button>
-              <el-button size="small" type="primary" link :icon="Edit" @click="providerFormRef?.openEdit(row)">
+              </CudxLinkButton>
+              <CudxLinkButton preset="edit" @click="providerFormRef?.openEdit(row)">
                 <!-- 编辑 -->
                 {{ t('common.edit') }}
-              </el-button>
-              <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteProvider(row)">
+              </CudxLinkButton>
+              <CudxLinkButton preset="delete" @click="handleDeleteProvider(row)">
                 <!-- 删除 -->
                 {{ t('common.delete') }}
-              </el-button>
+              </CudxLinkButton>
             </AuthPermission>
           </template>
         </el-table-column>
@@ -309,25 +305,23 @@ onMounted(loadData)
         <el-table-column :label="t('common.actions')" width="220" fixed="right">
           <template #default="{ row }">
             <AuthPermission perm="model:manage">
-              <el-button
+              <CudxLinkButton
                 v-if="!row.is_default"
-                size="small"
                 type="warning"
-                link
                 :icon="Star"
                 @click="handleSetDefault(row)"
               >
                 <!-- 设为默认 -->
                 {{ t('agent.model.setDefault') }}
-              </el-button>
-              <el-button size="small" type="primary" link :icon="Edit" @click="modelFormRef?.openEdit(row)">
+              </CudxLinkButton>
+              <CudxLinkButton preset="edit" @click="modelFormRef?.openEdit(row)">
                 <!-- 编辑 -->
                 {{ t('common.edit') }}
-              </el-button>
-              <el-button size="small" type="danger" link :icon="Delete" @click="handleDeleteModel(row)">
+              </CudxLinkButton>
+              <CudxLinkButton preset="delete" @click="handleDeleteModel(row)">
                 <!-- 删除 -->
                 {{ t('common.delete') }}
-              </el-button>
+              </CudxLinkButton>
             </AuthPermission>
           </template>
         </el-table-column>
