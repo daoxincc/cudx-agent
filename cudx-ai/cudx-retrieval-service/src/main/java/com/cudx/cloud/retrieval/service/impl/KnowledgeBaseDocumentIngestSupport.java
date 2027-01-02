@@ -353,14 +353,7 @@ final class KnowledgeBaseDocumentIngestSupport {
                 markDocumentReady(p, result);
             }
 
-            // 首次自动探测到向量维度时回填知识库元数据（局部更新防并发覆盖）
-            if (p.kbId() != null && result.embeddingDim() != null && !result.embeddingDim().equals(p.kbEmbeddingDim())) {
-                kbMapper.update(new LambdaUpdateWrapper<KnowledgeBaseEntity>()
-                        .eq(KnowledgeBaseEntity::getId, p.kbId())
-                        .eq(KnowledgeBaseEntity::getTenantId, p.userContext().tenantId())
-                        .set(KnowledgeBaseEntity::getEmbeddingDim, result.embeddingDim())
-                        .set(KnowledgeBaseEntity::getUpdatedAt, OffsetDateTime.now()));
-            }
+            backfillEmbeddingDimension(p, result);
 
             String embeddingWarning = resolveEmbeddingWarning(result);
             Map<String, Object> summary = new LinkedHashMap<>();
@@ -386,6 +379,26 @@ final class KnowledgeBaseDocumentIngestSupport {
                     .set(DocumentFileEntity::getErrorMessage, safeErr)
                     .set(DocumentFileEntity::getUpdatedAt, OffsetDateTime.now()));
             throw new IllegalStateException(safeErr, ex);
+        }
+    }
+
+    /**
+     * 文档就绪后尝试回填统计元数据，回填失败不能将已提交的文档改成解析失败。
+     *
+     * @param context 文档摄取上下文
+     * @param result 已落库的摄取结果
+     */
+    private void backfillEmbeddingDimension(ParseIndexContext context, IngestionPipeline.IngestResult result) {
+        Integer dimension = result.embeddingDim();
+        if (context.kbId() == null || result.embeddedCount() <= 0 || dimension == null
+                || dimension <= 0 || dimension.equals(context.kbEmbeddingDim())) {
+            return;
+        }
+        try {
+            var snapshot = new KnowledgeBaseMapper.EmbeddingSnapshot(context.embeddingModelId(), context.kbEmbeddingDim());
+            kbMapper.backfillEmbeddingDimension(context.userContext().tenantId(), context.kbId(), snapshot, dimension);
+        } catch (RuntimeException ex) {
+            log.warn("文档已就绪，回填知识库向量维度失败，知识库为 {}，文档为 {}", context.kbId(), context.docId(), ex);
         }
     }
 

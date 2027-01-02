@@ -408,7 +408,7 @@ class KnowledgeBaseServiceImplTest {
     }
 
     @Test
-    void shouldUploadAndIndexSynchronouslyWithEmbeddingDimBackfillAndWarning() throws Exception {
+    void shouldSkipDimensionBackfillWhenNoChunksEmbedded() throws Exception {
         UserContextHolder.set(adminCtx());
         UUID kbId = UUID.randomUUID();
         UUID embId = UUID.randomUUID();
@@ -452,7 +452,36 @@ class KnowledgeBaseServiceImplTest {
         assertEquals(768, result.get("embeddingDim"));
         assertNotNull(result.get("warning"));
         verify(docMapper).insert(any(DocumentFileEntity.class));
-        verify(kbMapper).update(any(LambdaUpdateWrapper.class));
+        verify(kbMapper, never()).backfillEmbeddingDimension(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    /** 维度回填失败不能推翻已经落库的文档和切片。 */
+    @Test
+    void metadataFailureLeavesIndexedDocumentReady() throws Exception {
+        UserContextHolder.set(adminCtx());
+        KnowledgeBaseEntity kb = new KnowledgeBaseEntity();
+        kb.setId(UUID.randomUUID());
+        kb.setTenantId(TENANT);
+        kb.setOrgId(ORG_A);
+        kb.setUserId("admin-1");
+        kb.setVisibilityScope(VisibilityScope.ORG.name());
+        when(kbMapper.selectById(kb.getId())).thenReturn(kb);
+        when(ingestionPipeline.execute(any()))
+                .thenReturn(new IngestionPipeline.IngestResult("LOCAL", 1, 2, 2, 768, 5L));
+        when(kbMapper.backfillEmbeddingDimension(TENANT, kb.getId(),
+                new KnowledgeBaseMapper.EmbeddingSnapshot(null, null), 768))
+                .thenThrow(new IllegalStateException("回填失败"));
+        UploadDocumentRequest req = new UploadDocumentRequest();
+        req.setKbId(kb.getId());
+        req.setAsyncParse(false);
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "test.txt", "text/plain", "正文".getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> result = service.uploadAndIndexDocument(file, req);
+
+        assertEquals(DocumentParseStatus.READY.name(), result.get("parseStatus"));
+        assertEquals(2, result.get("embeddedCount"));
+        verify(docMapper, org.mockito.Mockito.times(2)).update(any(LambdaUpdateWrapper.class));
     }
 
     @Test

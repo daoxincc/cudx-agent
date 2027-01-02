@@ -262,6 +262,24 @@ class RetrievalPostgresIntegrationTest {
         assertEquals("other", chunkMapper.selectChunksByDocId(TENANT_B, docId).getFirst().get("content"));
     }
 
+    /** 模拟两个任务读取同一快照后依次完成，以及任务执行期间切换模型。 */
+    @Test
+    void dimensionBackfillRejectsStaleSnapshots() {
+        UUID kbId = insertKb(TENANT_A, "维度回填", "{}", "{}");
+        var initial = new KnowledgeBaseMapper.EmbeddingSnapshot(null, null);
+        assertEquals(0, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_B, kbId, initial, 32));
+        assertEquals(1, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, initial, 768));
+        assertEquals(0, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, initial, 512));
+        UUID model = UuidV7Util.nextId();
+        jdbcTemplate.update("UPDATE retrieval.knowledge_base SET embedding_model_id = ? WHERE id = ?", model, kbId);
+        var previous = new KnowledgeBaseMapper.EmbeddingSnapshot(null, 768);
+        assertEquals(0, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, previous, 256));
+        assertEquals(768, knowledgeBaseMapper.selectById(kbId).getEmbeddingDim());
+        var current = new KnowledgeBaseMapper.EmbeddingSnapshot(model, 768);
+        assertEquals(1, knowledgeBaseMapper.backfillEmbeddingDimension(TENANT_A, kbId, current, 1024));
+        assertEquals(1024, knowledgeBaseMapper.selectById(kbId).getEmbeddingDim());
+    }
+
     private UUID insertKb(String tenantId, String name, String ingestionConfig, String retrievalConfig) {
         UUID id = UuidV7Util.nextId();
         KnowledgeBaseEntity kb = new KnowledgeBaseEntity();
