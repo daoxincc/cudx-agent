@@ -315,7 +315,7 @@ class AuthResolverTest {
         CountDownLatch slowInFlightEntered = new CountDownLatch(1);
         CountDownLatch allowSlowResponse = new CountDownLatch(1);
 
-        try (ExecutorService serverExecutor = UserContextHolder.wrapExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        try (ExecutorService serverExecutor = Executors.newCachedThreadPool();
              ExecutorService clientExecutor = UserContextHolder.wrapExecutor(Executors.newVirtualThreadPerTaskExecutor())) {
             mockTokenServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             mockTokenServer.setExecutor(serverExecutor);
