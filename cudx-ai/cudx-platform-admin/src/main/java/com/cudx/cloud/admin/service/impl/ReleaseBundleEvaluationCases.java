@@ -109,8 +109,14 @@ final class ReleaseBundleEvaluationCases {
             List<ResolvedEvalCase> cases
     ) {
         if (bundle.getWorkflowDefinitionId() == null || bundle.getWorkflowVersion() == null
-                || workflowInternalClient == null) {
-            return cases;
+                || bundle.getWorkflowVersion() <= 0) {
+            // 候选发布包缺少冻结的工作流版本，禁止评测
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_MISSING_FROZEN_WORKFLOW);
+        }
+        if (workflowInternalClient == null) {
+            // 工作流节点契约服务不可用，阻断评测
+            throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_UNAVAILABLE,
+                    bundle.getWorkflowDefinitionId());
         }
         List<WorkflowAiNodeContractDTO> contracts;
         try {
@@ -129,16 +135,14 @@ final class ReleaseBundleEvaluationCases {
             // 查询工作流版本 AI 节点契约服务不可用，按 fail-closed 阻断评测：{0}
             throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_UNAVAILABLE, ex.getMessage());
         }
-        if (contracts.isEmpty()) {
-            return cases;
-        }
-
-        // P0：单冻结 Agent 发布包在生产中会向流程内全部 AI_AGENT 节点透传同一份 agentAppVersionId，
-        // 且生产 AiAgentNodeExecutor 强要求节点至少配置 agentAppId 或 agentAppCode 之一；
-        // 因此必须在筛选节点之前对 contracts 全集（含受控节点与普通 AI_AGENT 节点）强校验非空与一致性！
+        // 节点标识同时用于专属用例路由和逐节点统计，必须完整且唯一。
+        Set<String> validNodeIds = new LinkedHashSet<>();
         for (WorkflowAiNodeContractDTO node : contracts) {
-            if (node == null) {
-                continue;
+            if (node == null || node.nodeId() == null || node.nodeId().isBlank()
+                    || !validNodeIds.add(node.nodeId().trim())) {
+                // 无法加载工作流节点契约，节点标识缺失或重复
+                throw BusinessException.of(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_LOAD_FAILED,
+                        bundle.getWorkflowDefinitionId(), bundle.getWorkflowVersion(), "nodeId");
             }
             boolean hasAgentId = node.agentAppId() != null;
             boolean hasAgentCode = node.agentAppCode() != null && !node.agentAppCode().isBlank();
@@ -162,19 +166,7 @@ final class ReleaseBundleEvaluationCases {
             }
         }
 
-        // P0：单冻结 Agent 一致性校验已覆盖 contracts 全集，因此工作流中全部 AI_AGENT 节点（含受控节点、配 ID 节点及仅配 agentAppCode 的普通节点）
-        // 在生产中均会使用该冻结版本，必须全部纳入逐节点评测，严禁过滤漏评！
-        List<WorkflowAiNodeContractDTO> targetNodes = contracts.stream()
-                .filter(c -> c != null)
-                .toList();
-
-        // P1：按 targetNodeId 分离节点专属用例与通用用例，校验显式指定的 targetNodeId 必须存在
-        Set<String> validNodeIds = new LinkedHashSet<>();
-        for (WorkflowAiNodeContractDTO node : targetNodes) {
-            if (node.nodeId() != null && !node.nodeId().isBlank()) {
-                validNodeIds.add(node.nodeId().trim());
-            }
-        }
+        // 即使工作流没有 AI 节点，也必须先校验显式指定的目标。
         Map<String, List<ResolvedEvalCase>> nodeSpecificCases = new LinkedHashMap<>();
         List<ResolvedEvalCase> generalCases = new ArrayList<>();
         for (ResolvedEvalCase resolved : cases) {
@@ -194,10 +186,13 @@ final class ReleaseBundleEvaluationCases {
 
         // P0/P1：多匹配节点按节点分别展开评测用例；普通节点优先使用自身专属用例（独立输入与预期断言），
         // 未配专属用例且开启 JSON 必填字段契约时，不再强加受控提案关键字（如 APPROVED_OK），改由 JSON 必填字段契约判定
-        boolean multiNode = targetNodes.size() > 1;
-        List<ResolvedEvalCase> merged = new ArrayList<>(cases.size() * targetNodes.size());
-        for (WorkflowAiNodeContractDTO node : targetNodes) {
-            String trimmedNodeId = node.nodeId() != null ? node.nodeId().trim() : "";
+        if (contracts.isEmpty()) {
+            return cases;
+        }
+        boolean multiNode = contracts.size() > 1;
+        List<ResolvedEvalCase> merged = new ArrayList<>(cases.size() * contracts.size());
+        for (WorkflowAiNodeContractDTO node : contracts) {
+            String trimmedNodeId = node.nodeId().trim();
             List<ResolvedEvalCase> dedicated = nodeSpecificCases.getOrDefault(trimmedNodeId, List.of());
             List<ResolvedEvalCase> nodeCases;
             boolean usingDedicatedOnly = false;
@@ -250,7 +245,7 @@ final class ReleaseBundleEvaluationCases {
                         && !allFields.isEmpty())
                         ? ""
                         : c.expectedKeyword();
-                String caseId = multiNode && !trimmedNodeId.isEmpty()
+                String caseId = multiNode
                         ? trimmedNodeId + "::" + c.caseId()
                         : c.caseId();
                 merged.add(new ResolvedEvalCase(

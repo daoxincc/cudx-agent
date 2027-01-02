@@ -202,4 +202,31 @@ class ReleaseBundleEvaluationCasesTest {
         var command = new CreateBundleCommand("team", "p", app, app, workflow, 1, null, null, null);
         rejects(PlatformAdminErrorCode.BUNDLE_MODEL_REQUIRED, () -> gate.createCandidateBundle(command, "op"));
     }
+
+    /** 缺失客户端时不能把绑定工作流的发布包降级为通用评测。 */
+    @Test
+    void missingClientStopsEvaluation() {
+        rejects(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_UNAVAILABLE, this::apply);
+    }
+
+    /** 节点契约为空时，不能忽略用例明确指定的目标节点。 */
+    @Test
+    void emptyContractRejectsDedicatedCase() {
+        cases.setWorkflowInternalClient((id, version, tenant) -> R.ok(List.of()));
+        var dedicated = new ResolvedEvalCase(EvalCaseInput.forNode("gone", "d", "q", "OK"), false);
+        rejects(PlatformAdminErrorCode.BUNDLE_EVAL_TARGET_NODE_NOT_FOUND,
+                () -> cases.applyWorkflowNodeContracts(bundle, null, List.of(general, dedicated)));
+    }
+
+    /** 缺失或重复的节点标识不能参与节点级统计。 */
+    @Test
+    void malformedNodesStopEvaluation() {
+        var valid = new WorkflowAiNodeContractDTO("n", "甲", app, null, false, false, false, List.of(), "");
+        var duplicate = new WorkflowAiNodeContractDTO(" n ", "乙", app, null, false, false, false, List.of(), "");
+        var blank = new WorkflowAiNodeContractDTO(" ", "丙", app, null, false, false, false, List.of(), "");
+        for (var nodes : List.of(Arrays.asList(valid, null), List.of(blank), List.of(valid, duplicate))) {
+            cases.setWorkflowInternalClient((id, version, tenant) -> R.ok(nodes));
+            rejects(PlatformAdminErrorCode.BUNDLE_WORKFLOW_CONTRACT_LOAD_FAILED, this::apply);
+        }
+    }
 }
